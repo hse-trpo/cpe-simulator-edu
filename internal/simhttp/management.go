@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"nms.local/simulator/internal/cpe"
 	"nms.local/simulator/internal/journal"
+	"nms.local/simulator/internal/protocol"
 	"strings"
 	"time"
 )
@@ -16,11 +16,11 @@ func manage(s *journal.Store, token string) http.HandlerFunc {
 			http.Error(w, "Unauthorized", 401)
 			return
 		}
-		var command cpe.Request
+		var command protocol.Request
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 		decoder.DisallowUnknownFields()
 		if decoder.Decode(&command) != nil || decoder.Decode(new(any)) != io.EOF ||
-			command.Version != cpe.Version || !uuidPattern.MatchString(command.DispatchID) ||
+			command.Version != protocol.Version || !uuidPattern.MatchString(command.DispatchID) ||
 			!uuidPattern.MatchString(command.DeviceID) || !strings.HasPrefix(string(command.Payload), "{") {
 			http.Error(w, "Invalid command", 400)
 			return

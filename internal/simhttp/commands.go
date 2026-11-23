@@ -14,6 +14,8 @@ const commandVersion = "nms-edu-command/1"
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
+// NewHandler binds versioned wire routes to the supplied lab credential and journal.
+// Process configuration and listener lifetime belong to cmd/simulator.
 func NewHandler(token string, store *journal.Store) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /commands/v1", commandHandler(token))
@@ -47,31 +49,21 @@ func commandHandler(token string) http.HandlerFunc {
 			http.Error(w, "Invalid command", 400)
 			return
 		}
-		// The probe is a registered lab fixture. No user-provided network
-		// address is accepted and no network probe runs outside the CPE model.
-		outcome, code := "refused", "device_unsupported"
-		var rtt *int
-		if cpe.KnownDevice(command.DeviceID) {
-			switch command.Scenario {
-			case "success":
-				elapsed := 7
-				outcome, code, rtt = "succeeded", "probe_reached", &elapsed
-			case "refused":
-				code = "probe_refused"
-			case "no_response":
-				waitWithoutReply(r)
-				return
-			default:
-				http.Error(w, "Invalid scenario", 400)
-				return
-			}
+		outcome, err := cpe.Probe(command.DeviceID, command.Scenario)
+		if err != nil {
+			http.Error(w, "Invalid scenario", 400)
+			return
 		}
-		result := map[string]any{"code": code}
-		if rtt != nil {
-			result["rttMillis"] = *rtt
+		if outcome.NoReply {
+			waitWithoutReply(r)
+			return
+		}
+		result := map[string]any{"code": outcome.Code}
+		if outcome.RTTMillis != nil {
+			result["rttMillis"] = *outcome.RTTMillis
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"version": commandVersion,
-			"dispatchId": command.DispatchID, "deviceId": command.DeviceID, "outcome": outcome, "result": result})
+			"dispatchId": command.DispatchID, "deviceId": command.DeviceID, "outcome": outcome.Outcome, "result": result})
 	}
 }

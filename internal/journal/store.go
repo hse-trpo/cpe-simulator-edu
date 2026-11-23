@@ -7,14 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"nms.local/simulator/internal/cpe"
+	"nms.local/simulator/internal/protocol"
 	"os"
 	"path/filepath"
 	"sync"
 )
 
 type recordedDispatch struct {
-	RequestHash string    `json:"requestHash"`
-	Reply       cpe.Reply `json:"reply"`
+	RequestHash string         `json:"requestHash"`
+	Reply       protocol.Reply `json:"reply"`
 }
 
 type document struct {
@@ -31,6 +32,8 @@ type Store struct {
 	data             document
 }
 
+// Open loads the existing receipt format and confirms its directory before use.
+// An incomplete document fails closed, preserving its bytes for diagnosis.
 func Open(path string) (*Store, error) {
 	store := &Store{path: path, syncDirectory: syncCommandDirectory}
 	raw, err := os.ReadFile(path)
@@ -101,31 +104,34 @@ func syncCommandDirectory(path string) error {
 	return dir.Sync()
 }
 
-func (s *Store) Execute(c cpe.Request) (cpe.Reply, Status) {
+// Execute atomically records the actuator projection and its receipt.
+// A repeated dispatch has the same wire hash and never repeats its effect.
+// Confirmed replies are detached snapshots, and failed sync withholds confirmation.
+func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	raw, err := json.Marshal(c)
 	if err != nil {
-		return cpe.Reply{}, Conflict
+		return protocol.Reply{}, Conflict
 	}
 	digest := sha256.Sum256(raw)
 	hash := hex.EncodeToString(digest[:])
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.confirmDirectory(); err != nil {
-		return cpe.Reply{}, Unavailable
+		return protocol.Reply{}, Unavailable
 	}
 	if existing, ok := s.data.Journal[c.DispatchID]; ok {
 		if existing.RequestHash != hash {
-			return cpe.Reply{}, Conflict
+			return protocol.Reply{}, Conflict
 		}
-		return existing.Reply, Confirmed
+		return existing.Reply.Clone(), Confirmed
 	}
 	if c.Scenario == "no_response" {
-		return cpe.Reply{}, NoReply
+		return protocol.Reply{}, NoReply
 	}
 	old, known := s.data.State[c.DeviceID]
-	next, code := cpe.Apply(c, old)
-	reply := cpe.Reply{Version: cpe.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
-		Outcome: "refused", Result: cpe.Result{Code: code}}
+	next, code := cpe.Apply(protocol.Normalize(c), old)
+	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
+		Outcome: "refused", Result: protocol.Result{Code: code}}
 	if code == "applied" {
 		reply.Outcome = "succeeded"
 		reply.Result.State = &next
@@ -134,7 +140,7 @@ func (s *Store) Execute(c cpe.Request) (cpe.Reply, Status) {
 	s.data.Journal[c.DispatchID] = recordedDispatch{RequestHash: hash, Reply: reply}
 	if err := s.save(); err != nil {
 		if s.pendingDirectory {
-			return cpe.Reply{}, Unavailable
+			return protocol.Reply{}, Unavailable
 		}
 		delete(s.data.Journal, c.DispatchID)
 		if known {
@@ -142,9 +148,9 @@ func (s *Store) Execute(c cpe.Request) (cpe.Reply, Status) {
 		} else {
 			delete(s.data.State, c.DeviceID)
 		}
-		return cpe.Reply{}, Unavailable
+		return protocol.Reply{}, Unavailable
 	}
-	return reply, Confirmed
+	return reply.Clone(), Confirmed
 }
 
 // Status describes the application outcome independently of the HTTP response.
@@ -157,15 +163,16 @@ const (
 	Unavailable
 )
 
-func (s *Store) Lookup(id string) (cpe.Reply, Status) {
+// Lookup returns a detached durable receipt without executing the command.
+func (s *Store) Lookup(id string) (protocol.Reply, Status) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.confirmDirectory() != nil {
-		return cpe.Reply{}, Unavailable
+		return protocol.Reply{}, Unavailable
 	}
 	entry, ok := s.data.Journal[id]
 	if !ok {
-		return cpe.Reply{}, NoReply
+		return protocol.Reply{}, NoReply
 	}
-	return entry.Reply, Confirmed
+	return entry.Reply.Clone(), Confirmed
 }

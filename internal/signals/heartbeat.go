@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"time"
 )
 
@@ -74,7 +73,7 @@ func send(ctx context.Context, client *http.Client, token string, event heartbea
 	}
 }
 
-func RunHeartbeat(ctx context.Context, args []string, out io.Writer) error {
+func RunHeartbeat(ctx context.Context, args []string, out io.Writer, config Config) error {
 	flags := flag.NewFlagSet("simulator", flag.ContinueOnError)
 	source := flags.String("source", "alpha", "registered source: alpha or beta")
 	seq := flags.Int64("seq", 0, "positive sequence (required)")
@@ -82,16 +81,15 @@ func RunHeartbeat(ctx context.Context, args []string, out io.Writer) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	var credentialName string
+	var token string
 	switch *source {
 	case "alpha":
-		credentialName = "NMS_ALPHA_DEVICE_TOKEN"
+		token = config.AlphaToken
 	case "beta":
-		credentialName = "NMS_BETA_DEVICE_TOKEN"
+		token = config.BetaToken
 	default:
 		return errors.New("unknown fixture source")
 	}
-	token := os.Getenv(credentialName)
 	if len(token) != 48 {
 		return errors.New("missing simulator credential configuration")
 	}
@@ -99,12 +97,5 @@ func RunHeartbeat(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil || *seq < 1 || flags.NArg() != 0 {
 		return errors.New("expected -seq with a positive number and -event-at with RFC3339 time")
 	}
-	client := &http.Client{
-		Timeout: 6 * time.Second,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-		Transport: &http.Transport{},
-	}
-	return send(ctx, client, token, message(*source, *seq, eventAt), out)
+	return send(ctx, config.Client, token, message(*source, *seq, eventAt), out)
 }

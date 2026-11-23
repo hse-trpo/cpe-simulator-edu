@@ -2,12 +2,10 @@ package cpe
 
 import (
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
+	"errors"
+	"slices"
 )
-
-const Version = "nms-edu-command/2"
 
 type NTPConfig struct {
 	Enabled bool     `json:"enabled"`
@@ -23,26 +21,18 @@ type State struct {
 	RebootCount     int64      `json:"rebootCount"`
 }
 
-type Request struct {
-	Version    string          `json:"version"`
-	DispatchID string          `json:"dispatchId"`
-	DeviceID   string          `json:"deviceId"`
-	Kind       string          `json:"kind"`
-	Scenario   string          `json:"scenario"`
-	Payload    json.RawMessage `json:"payload"`
+type NTPChange struct {
+	Revision int64
+	Value    NTPConfig
 }
-
-type Result struct {
-	Code  string `json:"code"`
-	State *State `json:"state,omitempty"`
+type Firmware struct {
+	Version, SHA256 string
+	Data            []byte
 }
-
-type Reply struct {
-	Version    string `json:"version"`
-	DispatchID string `json:"dispatchId"`
-	DeviceID   string `json:"deviceId"`
-	Outcome    string `json:"outcome"`
-	Result     Result `json:"result"`
+type Command struct {
+	DeviceID, Kind, Scenario string
+	NTP                      *NTPChange
+	Firmware                 *Firmware
 }
 
 func KnownDevice(id string) bool {
@@ -50,7 +40,9 @@ func KnownDevice(id string) bool {
 		id == "10000000-0000-4000-8000-000000000002"
 }
 
-func Apply(c Request, state State) (State, string) {
+// Apply changes a registered synthetic device from a typed command.
+// Rejected operations leave the supplied state unchanged.
+func Apply(c Command, state State) (State, string) {
 	if !KnownDevice(c.DeviceID) {
 		return state, "device_unsupported"
 	}
@@ -59,32 +51,24 @@ func Apply(c Request, state State) (State, string) {
 	}
 	switch c.Kind {
 	case "config.ntp":
-		var payload struct {
-			Revision int64      `json:"revision"`
-			NTP      *NTPConfig `json:"ntp"`
-		}
-		if json.Unmarshal(c.Payload, &payload) != nil || payload.NTP == nil ||
-			payload.Revision <= state.NTPRevision || len(payload.NTP.Servers) > 3 ||
-			(payload.NTP.Enabled && len(payload.NTP.Servers) == 0) {
+		if c.NTP == nil || c.NTP.Revision <= state.NTPRevision || len(c.NTP.Value.Servers) > 3 ||
+			(c.NTP.Value.Enabled && len(c.NTP.Value.Servers) == 0) {
 			return state, "obsolete_configuration"
 		}
-		state.NTPRevision = payload.Revision
-		state.NTP = payload.NTP
+		value := c.NTP.Value
+		value.Servers = slices.Clone(value.Servers)
+		state.NTPRevision = c.NTP.Revision
+		state.NTP = &value
 	case "firmware.install":
-		var payload struct {
-			Version string `json:"version"`
-			SHA256  string `json:"sha256"`
-			Data    string `json:"data"`
-		}
-		if json.Unmarshal(c.Payload, &payload) != nil || payload.Version == "" {
+		if c.Firmware == nil || c.Firmware.Version == "" {
 			return state, "invalid_firmware"
 		}
-		data, err := base64.StdEncoding.DecodeString(payload.Data)
-		digest := sha256.Sum256(data)
-		if err != nil || len(data) == 0 || len(data) > 2048 || payload.SHA256 != hex.EncodeToString(digest[:]) {
+		digest := sha256.Sum256(c.Firmware.Data)
+		if len(c.Firmware.Data) == 0 || len(c.Firmware.Data) > 2048 ||
+			c.Firmware.SHA256 != hex.EncodeToString(digest[:]) {
 			return state, "invalid_firmware"
 		}
-		state.FirmwareVersion, state.FirmwareSHA256 = payload.Version, payload.SHA256
+		state.FirmwareVersion, state.FirmwareSHA256 = c.Firmware.Version, c.Firmware.SHA256
 	case "device.reboot":
 		state.RebootCount++
 	default:
@@ -92,4 +76,29 @@ func Apply(c Request, state State) (State, string) {
 	}
 	state.StateRevision++
 	return state, "applied"
+}
+
+type ProbeOutcome struct {
+	Outcome   string
+	Code      string
+	RTTMillis *int
+	NoReply   bool
+}
+
+// Probe models a fixed educational probe without initiating network traffic.
+func Probe(deviceID, scenario string) (ProbeOutcome, error) {
+	if !KnownDevice(deviceID) {
+		return ProbeOutcome{Outcome: "refused", Code: "device_unsupported"}, nil
+	}
+	switch scenario {
+	case "success":
+		elapsed := 7
+		return ProbeOutcome{Outcome: "succeeded", Code: "probe_reached", RTTMillis: &elapsed}, nil
+	case "refused":
+		return ProbeOutcome{Outcome: "refused", Code: "probe_refused"}, nil
+	case "no_response":
+		return ProbeOutcome{NoReply: true}, nil
+	default:
+		return ProbeOutcome{}, errors.New("invalid probe scenario")
+	}
 }

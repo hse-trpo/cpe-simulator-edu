@@ -9,14 +9,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strconv"
 	"time"
 )
 
 const observationVersion = "nms-edu-observation/1"
 
-func RunObservation(ctx context.Context, args []string, out io.Writer) error {
+func RunObservation(ctx context.Context, args []string, out io.Writer, config Config) error {
 	flags := flag.NewFlagSet("observation", flag.ContinueOnError)
 	source := flags.String("source", "alpha", "alpha or beta")
 	seq := flags.Int64("seq", 0, "positive observation sequence")
@@ -33,9 +32,9 @@ func RunObservation(ctx context.Context, args []string, out io.Writer) error {
 	var token string
 	switch *source {
 	case "alpha":
-		token = os.Getenv("NMS_ALPHA_DEVICE_TOKEN")
+		token = config.AlphaToken
 	case "beta":
-		token = os.Getenv("NMS_BETA_DEVICE_TOKEN")
+		token = config.BetaToken
 	}
 	if len(token) != 48 {
 		return errors.New("unknown source or missing credential")
@@ -65,9 +64,7 @@ func RunObservation(ctx context.Context, args []string, out io.Writer) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
-	client := http.Client{Timeout: 6 * time.Second, Transport: &http.Transport{},
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
+	resp, err := config.Client.Do(req)
 	if err != nil {
 		return fmt.Errorf("observation not confirmed: %w", err)
 	}

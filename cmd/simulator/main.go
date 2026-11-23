@@ -25,11 +25,18 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	signalsConfig := signals.Config{
+		AlphaToken: os.Getenv("NMS_ALPHA_DEVICE_TOKEN"), BetaToken: os.Getenv("NMS_BETA_DEVICE_TOKEN"),
+		Client: &http.Client{Timeout: 6 * time.Second, Transport: &http.Transport{},
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }},
+	}
+
+	defer signalsConfig.Client.CloseIdleConnections()
 	if len(args) > 0 && args[0] == "observation" {
-		return signals.RunObservation(ctx, args[1:], os.Stdout)
+		return signals.RunObservation(ctx, args[1:], os.Stdout, signalsConfig)
 	}
 	if len(args) != 1 || args[0] != "serve" {
-		return signals.RunHeartbeat(ctx, args, os.Stdout)
+		return signals.RunHeartbeat(ctx, args, os.Stdout, signalsConfig)
 	}
 	token := os.Getenv("NMS_COMMAND_TOKEN")
 	if len(token) != 64 {

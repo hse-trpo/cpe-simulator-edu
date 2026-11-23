@@ -3,7 +3,7 @@ package journal
 import (
 	"encoding/json"
 	"errors"
-	"nms.local/simulator/internal/cpe"
+	"nms.local/simulator/internal/protocol"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,7 +15,7 @@ func TestManagementJournalSurvivesReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := cpe.Request{Version: cpe.Version, DeviceID: "10000000-0000-4000-8000-000000000001",
+	cmd := protocol.Request{Version: protocol.Version, DeviceID: "10000000-0000-4000-8000-000000000001",
 		DispatchID: "10000000-aaaa-4000-8000-000000000001", Kind: "config.ntp", Scenario: "apply_no_response",
 		Payload: json.RawMessage(`{"revision":2,"ntp":{"enabled":true,"servers":["time.example.invalid"]}}`)}
 	first, status := store.Execute(cmd)
@@ -47,7 +47,7 @@ func TestCommandReceiptWaitsForDirectorySync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := cpe.Request{Version: cpe.Version, DeviceID: "10000000-0000-4000-8000-000000000001",
+	cmd := protocol.Request{Version: protocol.Version, DeviceID: "10000000-0000-4000-8000-000000000001",
 		DispatchID: "10000000-aaaa-4000-8000-000000000001", Kind: "device.reboot", Scenario: "success",
 		Payload: json.RawMessage("{}")}
 	store.syncDirectory = func(string) error { return errors.New("test directory sync failure") }
@@ -81,7 +81,7 @@ func TestCommandWriteFailureBeforeRenameAllowsRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := cpe.Request{Version: cpe.Version, DeviceID: "10000000-0000-4000-8000-000000000001",
+	cmd := protocol.Request{Version: protocol.Version, DeviceID: "10000000-0000-4000-8000-000000000001",
 		DispatchID: "10000000-aaaa-4000-8000-000000000001", Kind: "device.reboot", Scenario: "success",
 		Payload: json.RawMessage("{}")}
 	if _, status := store.Execute(cmd); status != Unavailable || len(store.data.Journal) != 0 || len(store.data.State) != 0 {
@@ -107,5 +107,36 @@ func TestCommandStoreRejectsIncompleteJournal(t *testing.T) {
 				t.Fatal("incomplete state was accepted")
 			}
 		})
+	}
+}
+
+func TestRepliesDoNotExposeStoredState(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "commands.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := protocol.Request{Version: protocol.Version, DeviceID: "10000000-0000-4000-8000-000000000001",
+		DispatchID: "10000000-aaaa-4000-8000-000000000001", Kind: "config.ntp", Scenario: "success",
+		Payload: json.RawMessage(`{"revision":1,"ntp":{"enabled":true,"servers":["time.example.invalid"]}}`)}
+	reply, status := store.Execute(cmd)
+	if status != Confirmed {
+		t.Fatal(status)
+	}
+	reply.Result.State.NTP.Servers[0] = "caller.example.invalid"
+	first, status := store.Lookup(cmd.DispatchID)
+	if status != Confirmed || first.Result.State.NTP.Servers[0] != "time.example.invalid" {
+		t.Fatal("execute result changed the stored receipt")
+	}
+	first.Result.State.StateRevision = 100
+	first.Result.State.NTP.Servers[0] = "second.example.invalid"
+	again, status := store.Lookup(cmd.DispatchID)
+	if status != Confirmed || again.Result.State.StateRevision != 1 || again.Result.State.NTP.Servers[0] != "time.example.invalid" {
+		t.Fatal("lookup result changed the stored receipt")
+	}
+	cmd.DispatchID = "10000000-aaaa-4000-8000-000000000002"
+	cmd.Kind, cmd.Payload = "device.reboot", json.RawMessage("{}")
+	reboot, status := store.Execute(cmd)
+	if status != Confirmed || reboot.Result.State.NTP.Servers[0] != "time.example.invalid" || reboot.Result.State.StateRevision != 2 {
+		t.Fatal("a subsequent command consumed caller-modified state")
 	}
 }
