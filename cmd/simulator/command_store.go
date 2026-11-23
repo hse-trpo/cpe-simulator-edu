@@ -1,9 +1,12 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -92,4 +95,50 @@ func syncCommandDirectory(path string) error {
 	}
 	defer dir.Close()
 	return dir.Sync()
+}
+
+func (s *commandStore) execute(c managementRequest) (managementReply, int) {
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return managementReply{}, 400
+	}
+	digest := sha256.Sum256(raw)
+	hash := hex.EncodeToString(digest[:])
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.confirmDirectory(); err != nil {
+		return managementReply{}, http.StatusServiceUnavailable
+	}
+	if existing, ok := s.Journal[c.DispatchID]; ok {
+		if existing.RequestHash != hash {
+			return managementReply{}, 409
+		}
+		return existing.Reply, 200
+	}
+	if c.Scenario == "no_response" {
+		return managementReply{}, 0
+	}
+	old, known := s.State[c.DeviceID]
+	next, code := applyCommand(c, old)
+	reply := managementReply{Version: managementVersion, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
+		Outcome: "refused", Result: managementResult{Code: code}}
+	if code == "applied" {
+		reply.Outcome = "succeeded"
+		reply.Result.State = &next
+		s.State[c.DeviceID] = next
+	}
+	s.Journal[c.DispatchID] = recordedDispatch{RequestHash: hash, Reply: reply}
+	if err := s.save(); err != nil {
+		if s.pendingDirectory {
+			return managementReply{}, http.StatusServiceUnavailable
+		}
+		delete(s.Journal, c.DispatchID)
+		if known {
+			s.State[c.DeviceID] = old
+		} else {
+			delete(s.State, c.DeviceID)
+		}
+		return managementReply{}, 503
+	}
+	return reply, 200
 }
