@@ -1,24 +1,26 @@
-package main
+package simhttp
 
 import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"nms.local/simulator/internal/cpe"
+	"nms.local/simulator/internal/journal"
 	"strings"
 	"time"
 )
 
-func (s *commandStore) manage(token string) http.HandlerFunc {
+func manage(s *journal.Store, token string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !commandAuthorized(r, token) {
 			http.Error(w, "Unauthorized", 401)
 			return
 		}
-		var command managementRequest
+		var command cpe.Request
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 		decoder.DisallowUnknownFields()
 		if decoder.Decode(&command) != nil || decoder.Decode(new(any)) != io.EOF ||
-			command.Version != managementVersion || !uuidPattern.MatchString(command.DispatchID) ||
+			command.Version != cpe.Version || !uuidPattern.MatchString(command.DispatchID) ||
 			!uuidPattern.MatchString(command.DeviceID) || !strings.HasPrefix(string(command.Payload), "{") {
 			http.Error(w, "Invalid command", 400)
 			return
@@ -35,13 +37,17 @@ func (s *commandStore) manage(token string) http.HandlerFunc {
 			http.Error(w, "Invalid scenario", 400)
 			return
 		}
-		reply, status := s.execute(command)
-		if status == 0 || (status == 200 && command.Scenario == "apply_no_response") {
+		reply, status := s.Execute(command)
+		if status == journal.NoReply || (status == journal.Confirmed && command.Scenario == "apply_no_response") {
 			waitWithoutReply(r)
 			return
 		}
-		if status != 200 {
-			http.Error(w, http.StatusText(status), status)
+		if status != journal.Confirmed {
+			code := http.StatusServiceUnavailable
+			if status == journal.Conflict {
+				code = http.StatusConflict
+			}
+			http.Error(w, http.StatusText(code), code)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -49,26 +55,23 @@ func (s *commandStore) manage(token string) http.HandlerFunc {
 	}
 }
 
-func (s *commandStore) lookup(token string) http.HandlerFunc {
+func lookup(s *journal.Store, token string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !commandAuthorized(r, token) {
 			http.Error(w, "Unauthorized", 401)
 			return
 		}
-		s.mu.Lock()
-		err := s.confirmDirectory()
-		entry, ok := s.Journal[r.PathValue("id")]
-		s.mu.Unlock()
-		if err != nil {
-			http.Error(w, "Receipt durability unconfirmed", http.StatusServiceUnavailable)
+		reply, status := s.Lookup(r.PathValue("id"))
+		if status == journal.Unavailable {
+			http.Error(w, "Receipt durability unconfirmed", 503)
 			return
 		}
-		if !ok {
+		if status == journal.NoReply {
 			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(entry.Reply)
+		_ = json.NewEncoder(w).Encode(reply)
 	}
 }
 

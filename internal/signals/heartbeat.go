@@ -1,4 +1,4 @@
-package main
+package signals
 
 import (
 	"bytes"
@@ -74,7 +74,7 @@ func send(ctx context.Context, client *http.Client, token string, event heartbea
 	}
 }
 
-func run(ctx context.Context, args []string, out io.Writer) error {
+func RunHeartbeat(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("simulator", flag.ContinueOnError)
 	source := flags.String("source", "alpha", "registered source: alpha or beta")
 	seq := flags.Int64("seq", 0, "positive sequence (required)")

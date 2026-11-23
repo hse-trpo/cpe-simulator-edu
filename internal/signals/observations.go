@@ -1,4 +1,4 @@
-package main
+package signals
 
 import (
 	"bytes"
@@ -16,7 +16,7 @@ import (
 
 const observationVersion = "nms-edu-observation/1"
 
-func runObservation(ctx context.Context, args []string, out io.Writer) error {
+func RunObservation(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("observation", flag.ContinueOnError)
 	source := flags.String("source", "alpha", "alpha or beta")
 	seq := flags.Int64("seq", 0, "positive observation sequence")

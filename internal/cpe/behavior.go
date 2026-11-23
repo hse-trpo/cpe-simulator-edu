@@ -1,4 +1,4 @@
-package main
+package cpe
 
 import (
 	"crypto/sha256"
@@ -7,23 +7,23 @@ import (
 	"encoding/json"
 )
 
-const managementVersion = "nms-edu-command/2"
+const Version = "nms-edu-command/2"
 
-type ntpConfig struct {
+type NTPConfig struct {
 	Enabled bool     `json:"enabled"`
 	Servers []string `json:"servers"`
 }
 
-type physicalState struct {
+type State struct {
 	StateRevision   int64      `json:"stateRevision"`
 	NTPRevision     int64      `json:"ntpRevision"`
-	NTP             *ntpConfig `json:"ntp"`
+	NTP             *NTPConfig `json:"ntp"`
 	FirmwareVersion string     `json:"firmwareVersion"`
 	FirmwareSHA256  string     `json:"firmwareSha256"`
 	RebootCount     int64      `json:"rebootCount"`
 }
 
-type managementRequest struct {
+type Request struct {
 	Version    string          `json:"version"`
 	DispatchID string          `json:"dispatchId"`
 	DeviceID   string          `json:"deviceId"`
@@ -32,26 +32,26 @@ type managementRequest struct {
 	Payload    json.RawMessage `json:"payload"`
 }
 
-type managementResult struct {
-	Code  string         `json:"code"`
-	State *physicalState `json:"state,omitempty"`
+type Result struct {
+	Code  string `json:"code"`
+	State *State `json:"state,omitempty"`
 }
 
-type managementReply struct {
-	Version    string           `json:"version"`
-	DispatchID string           `json:"dispatchId"`
-	DeviceID   string           `json:"deviceId"`
-	Outcome    string           `json:"outcome"`
-	Result     managementResult `json:"result"`
+type Reply struct {
+	Version    string `json:"version"`
+	DispatchID string `json:"dispatchId"`
+	DeviceID   string `json:"deviceId"`
+	Outcome    string `json:"outcome"`
+	Result     Result `json:"result"`
 }
 
-func knownDevice(id string) bool {
+func KnownDevice(id string) bool {
 	return id == "10000000-0000-4000-8000-000000000001" ||
 		id == "10000000-0000-4000-8000-000000000002"
 }
 
-func applyCommand(c managementRequest, state physicalState) (physicalState, string) {
-	if !knownDevice(c.DeviceID) {
+func Apply(c Request, state State) (State, string) {
+	if !KnownDevice(c.DeviceID) {
 		return state, "device_unsupported"
 	}
 	if c.Scenario == "refused" {
@@ -61,7 +61,7 @@ func applyCommand(c managementRequest, state physicalState) (physicalState, stri
 	case "config.ntp":
 		var payload struct {
 			Revision int64      `json:"revision"`
-			NTP      *ntpConfig `json:"ntp"`
+			NTP      *NTPConfig `json:"ntp"`
 		}
 		if json.Unmarshal(c.Payload, &payload) != nil || payload.NTP == nil ||
 			payload.Revision <= state.NTPRevision || len(payload.NTP.Servers) > 3 ||

@@ -2,27 +2,62 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"nms.local/simulator/internal/journal"
+	"nms.local/simulator/internal/signals"
+	"nms.local/simulator/internal/simhttp"
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "observation" {
-		if err := runObservation(context.Background(), os.Args[2:], os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		return
-	}
-	if len(os.Args) == 2 && os.Args[1] == "serve" {
-		if err := serveCommands(); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		return
-	}
-	if err := run(context.Background(), os.Args[1:], os.Stdout); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "observation" {
+		return signals.RunObservation(ctx, args[1:], os.Stdout)
+	}
+	if len(args) != 1 || args[0] != "serve" {
+		return signals.RunHeartbeat(ctx, args, os.Stdout)
+	}
+	token := os.Getenv("NMS_COMMAND_TOKEN")
+	if len(token) != 64 {
+		return errors.New("missing command service credential")
+	}
+	store, err := journal.Open("/var/lib/simulator/commands.json")
+	if err != nil {
+		return err
+	}
+	server := &http.Server{Addr: ":8081", Handler: simhttp.NewHandler(token, store),
+		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second,
+		WriteTimeout: 4 * time.Second, IdleTimeout: 15 * time.Second}
+	served := make(chan error, 1)
+	go func() { served <- server.ListenAndServe() }()
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
+		drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := server.Shutdown(drain); err != nil {
+			_ = server.Close()
+			return err
+		}
+		err := <-served
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
 	}
 }
