@@ -5,13 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -51,65 +47,6 @@ type managementReply struct {
 	DeviceID   string           `json:"deviceId"`
 	Outcome    string           `json:"outcome"`
 	Result     managementResult `json:"result"`
-}
-
-type recordedDispatch struct {
-	RequestHash string          `json:"requestHash"`
-	Reply       managementReply `json:"reply"`
-}
-
-type commandStore struct {
-	mu      sync.Mutex
-	path    string
-	State   map[string]physicalState    `json:"state"`
-	Journal map[string]recordedDispatch `json:"journal"`
-}
-
-func openCommandStore(path string) (*commandStore, error) {
-	store := &commandStore{path: path, State: map[string]physicalState{}, Journal: map[string]recordedDispatch{}}
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return store, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err = json.Unmarshal(raw, store); err != nil {
-		return nil, err
-	}
-	if store.State == nil || store.Journal == nil {
-		return nil, errors.New("invalid simulator state")
-	}
-	return store, nil
-}
-
-func (s *commandStore) save() error {
-	f, err := os.CreateTemp(filepath.Dir(s.path), ".command-state-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	defer f.Close()
-	if err = json.NewEncoder(f).Encode(s); err != nil {
-		return err
-	}
-	if err = f.Sync(); err != nil {
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	if err = os.Rename(f.Name(), s.path); err != nil {
-		return err
-	}
-	// The rename commits the complete state and receipt together. If the
-	// directory fsync fails, keep the in-memory state and report uncertainty.
-	dir, err := os.Open(filepath.Dir(s.path))
-	if err == nil {
-		defer dir.Close()
-		_ = dir.Sync()
-	}
-	return nil
 }
 
 func knownDevice(id string) bool {
@@ -170,6 +107,9 @@ func (s *commandStore) execute(c managementRequest) (managementReply, int) {
 	hash := hex.EncodeToString(digest[:])
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.confirmDirectory(); err != nil {
+		return managementReply{}, http.StatusServiceUnavailable
+	}
 	if existing, ok := s.Journal[c.DispatchID]; ok {
 		if existing.RequestHash != hash {
 			return managementReply{}, 409
@@ -190,6 +130,9 @@ func (s *commandStore) execute(c managementRequest) (managementReply, int) {
 	}
 	s.Journal[c.DispatchID] = recordedDispatch{RequestHash: hash, Reply: reply}
 	if err := s.save(); err != nil {
+		if s.pendingDirectory {
+			return managementReply{}, http.StatusServiceUnavailable
+		}
 		delete(s.Journal, c.DispatchID)
 		if known {
 			s.State[c.DeviceID] = old
@@ -249,8 +192,13 @@ func (s *commandStore) lookup(token string) http.HandlerFunc {
 			return
 		}
 		s.mu.Lock()
+		err := s.confirmDirectory()
 		entry, ok := s.Journal[r.PathValue("id")]
 		s.mu.Unlock()
+		if err != nil {
+			http.Error(w, "Receipt durability unconfirmed", http.StatusServiceUnavailable)
+			return
+		}
 		if !ok {
 			http.NotFound(w, r)
 			return
