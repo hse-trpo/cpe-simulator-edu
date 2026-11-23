@@ -21,6 +21,12 @@ func serveCommands() error {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /commands/v1", commandHandler(token))
+	store, err := openCommandStore("/var/lib/simulator/commands.json")
+	if err != nil {
+		return err
+	}
+	mux.HandleFunc("POST /commands/v2", store.manage(token))
+	mux.HandleFunc("GET /commands/v2/results/{id}", store.lookup(token))
 	server := http.Server{Addr: ":8081", Handler: mux, ReadHeaderTimeout: 2 * time.Second,
 		ReadTimeout: 3 * time.Second, WriteTimeout: 4 * time.Second, IdleTimeout: 15 * time.Second}
 	return server.ListenAndServe()
@@ -32,9 +38,13 @@ func (tokenError) Error() string { return "missing command service credential" }
 
 var errCommandToken error = tokenError{}
 
+func commandAuthorized(r *http.Request, token string) bool {
+	return subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) == 1
+}
+
 func commandHandler(token string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
+		if !commandAuthorized(r, token) {
 			http.Error(w, "Unauthorized", 401)
 			return
 		}
@@ -57,8 +67,7 @@ func commandHandler(token string) http.HandlerFunc {
 		// address is accepted and no network probe runs outside the CPE model.
 		outcome, code := "refused", "device_unsupported"
 		var rtt *int
-		if command.DeviceID == "10000000-0000-4000-8000-000000000001" ||
-			command.DeviceID == "10000000-0000-4000-8000-000000000002" {
+		if knownDevice(command.DeviceID) {
 			switch command.Scenario {
 			case "success":
 				elapsed := 7
@@ -66,10 +75,7 @@ func commandHandler(token string) http.HandlerFunc {
 			case "refused":
 				code = "probe_refused"
 			case "no_response":
-				select {
-				case <-r.Context().Done():
-				case <-time.After(3 * time.Second):
-				}
+				waitWithoutReply(r)
 				return
 			default:
 				http.Error(w, "Invalid scenario", 400)
