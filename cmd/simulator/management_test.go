@@ -102,3 +102,17 @@ func TestCommandWriteFailureBeforeRenameAllowsRetry(t *testing.T) {
 		t.Fatalf("retry returned %d %#v", status, reply)
 	}
 }
+
+func TestCommandStoreRejectsIncompleteJournal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "commands.json")
+	for _, raw := range []string{"null", "{}", `{"state":{}}`, `{"journal":{}}`, `{"state":null,"journal":{}}`} {
+		t.Run(raw, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := openCommandStore(path); err == nil {
+				t.Fatal("incomplete state was accepted")
+			}
+		})
+	}
+}

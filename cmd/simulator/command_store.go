@@ -25,12 +25,11 @@ type commandStore struct {
 }
 
 func openCommandStore(path string) (*commandStore, error) {
-	store := &commandStore{
-		path: path, syncDirectory: syncCommandDirectory,
-		State: map[string]physicalState{}, Journal: map[string]recordedDispatch{},
-	}
+	store := &commandStore{path: path, syncDirectory: syncCommandDirectory}
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
+		store.State = make(map[string]physicalState)
+		store.Journal = make(map[string]recordedDispatch)
 		return store, nil
 	}
 	if err != nil {
