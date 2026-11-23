@@ -52,8 +52,8 @@ func checkFile(path string, source []byte) []string {
 				violations = append(violations, path+": forbidden application dependency "+name)
 			}
 		}
-		if strings.HasPrefix(path, "internal/cpe/") || strings.HasPrefix(path, "internal/journal/") {
-			if strings.HasPrefix(name, "net/") || strings.Contains(name, "/simhttp") || strings.Contains(name, "/cmd/") {
+		if strings.HasPrefix(path, "internal/cpe/") || strings.HasPrefix(path, "internal/journal/") || strings.HasPrefix(path, "internal/protocol/") {
+			if name == "net" || strings.HasPrefix(name, "net/") || strings.Contains(name, "/simhttp") || strings.Contains(name, "/cmd/") {
 				violations = append(violations, path+": model and journal must not depend on transport "+name)
 			}
 		}
@@ -107,6 +107,8 @@ func TestBoundaryCheckerRejectsViolations(t *testing.T) {
 		{"internal/signals/heartbeat.go", "package signals; import \"nms.local/simulator/internal/journal\"", "forbidden application dependency"},
 		{"internal/cpe/behavior.go", "package cpe; import \"encoding/json\"", "model must not decode wire"},
 		{"internal/signals/heartbeat.go", "package signals; import \"os\"", "environment must be supplied"},
+		{"internal/cpe/behavior.go", "package cpe; import \"net\"", "must not depend on transport"},
+		{"internal/protocol/command.go", "package protocol; import \"net/http\"", "must not depend on transport"},
 	} {
 		result := strings.Join(checkFile(fixture.path, []byte(fixture.source)), "\n")
 		if !strings.Contains(result, fixture.path) || !strings.Contains(result, fixture.rule) {
