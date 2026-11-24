@@ -7,11 +7,13 @@ import (
 	"slices"
 )
 
+// NTPConfig contains the simulated applied NTP configuration.
 type NTPConfig struct {
 	Enabled bool     `json:"enabled"`
 	Servers []string `json:"servers"`
 }
 
+// State tracks the revisions and values confirmed by the simulated device.
 type State struct {
 	StateRevision   int64      `json:"stateRevision"`
 	NTPRevision     int64      `json:"ntpRevision"`
@@ -21,14 +23,19 @@ type State struct {
 	RebootCount     int64      `json:"rebootCount"`
 }
 
+// NTPChange identifies the revision and values in a normalized NTP command.
 type NTPChange struct {
 	Revision int64
 	Value    NTPConfig
 }
+
+// Firmware identifies the verified firmware version and digest.
 type Firmware struct {
 	Version, SHA256 string
 	Data            []byte
 }
+
+// Command carries the typed intent applied by the simulator model.
 type Command struct {
 	DeviceID, Kind, Scenario string
 	NTP                      *NTPChange

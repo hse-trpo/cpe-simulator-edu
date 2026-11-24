@@ -157,9 +157,13 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 type Status int
 
 const (
+	// NoReply means the synthetic scenario has no confirmed receipt to return.
 	NoReply Status = iota
+	// Confirmed means the result is available from the durable journal.
 	Confirmed
+	// Conflict means the dispatch ID was reused for different input.
 	Conflict
+	// Unavailable means the journal could not confirm a durable result.
 	Unavailable
 )
 

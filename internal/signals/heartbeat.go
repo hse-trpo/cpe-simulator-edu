@@ -73,6 +73,7 @@ func send(ctx context.Context, client *http.Client, token string, event heartbea
 	}
 }
 
+// RunHeartbeat parses the heartbeat flags and submits a signal with the configured client.
 func RunHeartbeat(ctx context.Context, args []string, out io.Writer, config Config) error {
 	flags := flag.NewFlagSet("simulator", flag.ContinueOnError)
 	source := flags.String("source", "alpha", "registered source: alpha or beta")

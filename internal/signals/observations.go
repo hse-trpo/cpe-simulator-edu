@@ -15,6 +15,7 @@ import (
 
 const observationVersion = "nms-edu-observation/1"
 
+// RunObservation parses the observation flags and submits a signal with the configured client.
 func RunObservation(ctx context.Context, args []string, out io.Writer, config Config) error {
 	flags := flag.NewFlagSet("observation", flag.ContinueOnError)
 	source := flags.String("source", "alpha", "alpha or beta")

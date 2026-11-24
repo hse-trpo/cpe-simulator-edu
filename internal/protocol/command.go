@@ -7,8 +7,10 @@ import (
 	"slices"
 )
 
+// Version identifies the management command and receipt wire protocol.
 const Version = "nms-edu-command/2"
 
+// Request is the original command envelope used for dispatch identity and replay.
 type Request struct {
 	Version    string          `json:"version"`
 	DispatchID string          `json:"dispatchId"`
@@ -18,11 +20,13 @@ type Request struct {
 	Payload    json.RawMessage `json:"payload"`
 }
 
+// Result describes the simulator outcome and optional confirmed device state.
 type Result struct {
 	Code  string     `json:"code"`
 	State *cpe.State `json:"state,omitempty"`
 }
 
+// Reply correlates the command result with its original device and dispatch.
 type Reply struct {
 	Version    string `json:"version"`
 	DispatchID string `json:"dispatchId"`
