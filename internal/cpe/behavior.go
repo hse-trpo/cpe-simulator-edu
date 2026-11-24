@@ -35,9 +35,18 @@ type Command struct {
 	Firmware                 *Firmware
 }
 
+// KnownDevice reports whether the simulator has a binding for this CPE ID.
 func KnownDevice(id string) bool {
 	return id == "10000000-0000-4000-8000-000000000001" ||
 		id == "10000000-0000-4000-8000-000000000002"
+}
+
+// CommandProfile describes the operations available for a bound synthetic device.
+func CommandProfile(id string) (string, []string) {
+	if KnownDevice(id) {
+		return "nms-edu-cpe/v1", []string{"diagnostic.ping", "config.ntp", "device.reboot", "firmware.install"}
+	}
+	return "", []string{}
 }
 
 // Apply changes a registered synthetic device from a typed command.

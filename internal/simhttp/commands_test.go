@@ -5,8 +5,64 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 )
+
+func TestCapabilitiesUseAProtectedReadForTheRequestedDevice(t *testing.T) {
+	const alpha = "10000000-0000-4000-8000-000000000001"
+	const beta = "10000000-0000-4000-8000-000000000002"
+	const unbound = "10000000-0000-4000-8000-000000000099"
+	handler := NewHandler("fixture", nil)
+	for _, test := range []struct {
+		id, credential string
+		status         int
+		bound          bool
+	}{
+		{alpha, "", http.StatusUnauthorized, false},
+		{alpha, "wrong", http.StatusUnauthorized, false},
+		{alpha, "fixture", http.StatusOK, true},
+		{beta, "fixture", http.StatusOK, true},
+		{unbound, "fixture", http.StatusOK, false},
+		{"invalid-id", "fixture", http.StatusBadRequest, false},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/capabilities/v1/"+test.id, nil)
+		if test.credential != "" {
+			request.Header.Set("Authorization", "Bearer "+test.credential)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != test.status {
+			t.Fatalf("id=%s: got HTTP %d, expected %d", test.id, response.Code, test.status)
+		}
+		if test.status != http.StatusOK {
+			continue
+		}
+		if response.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("a request-time profile should not be cached by intermediaries")
+		}
+		var reply struct {
+			Version  string   `json:"version"`
+			DeviceID string   `json:"deviceId"`
+			Profile  string   `json:"profile"`
+			Commands []string `json:"commands"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &reply); err != nil {
+			t.Fatal(err)
+		}
+		if reply.Version != capabilitiesVersion || reply.DeviceID != test.id || reply.Commands == nil {
+			t.Fatalf("uncorrelated capability: %+v", reply)
+		}
+		if test.bound {
+			want := []string{"diagnostic.ping", "config.ntp", "device.reboot", "firmware.install"}
+			if reply.Profile != "nms-edu-cpe/v1" || !slices.Equal(reply.Commands, want) {
+				t.Fatalf("unexpected bound capability: %+v", reply)
+			}
+		} else if reply.Profile != "" || len(reply.Commands) != 0 {
+			t.Fatalf("unbound target gained a capability: %+v", reply)
+		}
+	}
+}
 
 func TestCommandsConfirmOnlyKnownTargets(t *testing.T) {
 	for _, tc := range []struct {
