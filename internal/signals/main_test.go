@@ -45,3 +45,39 @@ func TestHeartbeatConfirmation(t *testing.T) {
 		}
 	}
 }
+
+func TestObservationRequiresCompleteConfirmation(t *testing.T) {
+	const stamp = "2026-11-30T00:00:00Z"
+	at, err := time.Parse(time.RFC3339, stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := message("observation/alpha", 5, at)
+	confirmation := fmt.Sprintf(`{"outcome":"stored","eventId":%q}`, event.EventID)
+	for _, tc := range []struct {
+		name, body string
+		confirmed  bool
+	}{
+		{"complete", confirmation + "\n", true},
+		{"limit", confirmation + strings.Repeat(" ", 4096-len(confirmation)), true},
+		{"second value", confirmation + " {}", false},
+		{"broken trailing bytes", confirmation + " {", false},
+		{"mismatched ID", `{"outcome":"stored","eventId":"other"}`, false},
+		{"unexpected outcome", strings.Replace(confirmation, "stored", "queued", 1), false},
+		{"duplicate", strings.Replace(confirmation, "stored", "duplicate", 1), true},
+		{"stale", strings.Replace(confirmation, "stored", "stale", 1), true},
+		{"oversize", confirmation + strings.Repeat(" ", 4096), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Transport: fakeTransport(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}
+			var out bytes.Buffer
+			config := Config{AlphaToken: strings.Repeat("a", 48), Client: client}
+			err := RunObservation(context.Background(), []string{"-seq", "5", "-event-at", stamp}, &out, config)
+			if tc.confirmed != (err == nil) || tc.confirmed != (out.Len() > 0) {
+				t.Fatalf("confirmed=%t printed=%t err=%v", tc.confirmed, out.Len() > 0, err)
+			}
+		})
+	}
+}

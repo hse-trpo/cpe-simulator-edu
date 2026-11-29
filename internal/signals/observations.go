@@ -70,14 +70,22 @@ func RunObservation(ctx context.Context, args []string, out io.Writer, config Co
 		return fmt.Errorf("observation not confirmed: %w", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("observation not confirmed: HTTP %d", resp.StatusCode)
+	}
+	const maxConfirmationBytes = 4096
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxConfirmationBytes+1))
+	if err != nil {
+		return fmt.Errorf("read observation confirmation; outcome unknown: %w", err)
+	}
+	if len(body) > maxConfirmationBytes {
+		return errors.New("oversized observation confirmation; outcome unknown")
 	}
 	var ack struct {
 		EventID string `json:"eventId"`
 		Outcome string `json:"outcome"`
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&ack) != nil || ack.EventID != sample.EventID {
+	if json.Unmarshal(body, &ack) != nil || ack.EventID != sample.EventID {
 		return errors.New("observation confirmation mismatch")
 	}
 	switch ack.Outcome {
