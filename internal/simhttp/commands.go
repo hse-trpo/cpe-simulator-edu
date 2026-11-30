@@ -19,6 +19,7 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 func NewHandler(token string, store *journal.Store) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /capabilities/v1/{id}", readCapabilities(token))
+	mux.HandleFunc("GET /logs/v1/{id}", readLogs(store, token))
 	mux.HandleFunc("POST /commands/v1", commandHandler(token))
 	mux.HandleFunc("POST /commands/v2", manage(store, token))
 	mux.HandleFunc("GET /commands/v2/results/{id}", lookup(store, token))

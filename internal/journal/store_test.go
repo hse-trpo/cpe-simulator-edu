@@ -59,6 +59,9 @@ func TestCommandReceiptWaitsForDirectorySync(t *testing.T) {
 	if _, status := store.Lookup(cmd.DispatchID); status != Unavailable {
 		t.Fatalf("unconfirmed lookup returned %d", status)
 	}
+	if logs, available := store.RecentLogs(cmd.DeviceID); available || len(logs) != 0 {
+		t.Fatal("unconfirmed device log was published")
+	}
 
 	store.syncDirectory = syncCommandDirectory
 	reply, status := store.Execute(cmd)
@@ -73,6 +76,10 @@ func TestCommandReceiptWaitsForDirectorySync(t *testing.T) {
 	if status != Confirmed || reply.Result.State == nil || reply.Result.State.RebootCount != 1 {
 		t.Fatalf("replay after restart returned %d %#v", status, reply)
 	}
+	logs, available := restored.RecentLogs(cmd.DeviceID)
+	if !available || len(logs) != 1 || logs[0].Topic != "system" || logs[0].Code != "applied" || logs[0].OccurredAt.IsZero() {
+		t.Fatalf("restored log = %+v, available = %t", logs, available)
+	}
 }
 
 func TestCommandWriteFailureBeforeRenameAllowsRetry(t *testing.T) {
@@ -86,6 +93,9 @@ func TestCommandWriteFailureBeforeRenameAllowsRetry(t *testing.T) {
 		Payload: json.RawMessage("{}")}
 	if _, status := store.Execute(cmd); status != Unavailable || len(store.data.Journal) != 0 || len(store.data.State) != 0 {
 		t.Fatalf("failed write returned %d and left state or receipt", status)
+	}
+	if logs, available := store.RecentLogs(cmd.DeviceID); !available || len(logs) != 0 {
+		t.Fatalf("failed write left log: %+v, available = %t", logs, available)
 	}
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)

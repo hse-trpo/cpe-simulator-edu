@@ -19,6 +19,7 @@ type recordedDispatch struct {
 }
 
 type document struct {
+	Logs    map[string][]LogEntry       `json:"logs,omitempty"`
 	State   map[string]cpe.State        `json:"state"`
 	Journal map[string]recordedDispatch `json:"journal"`
 }
@@ -40,6 +41,7 @@ func Open(path string) (*Store, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		store.data.State = make(map[string]cpe.State)
 		store.data.Journal = make(map[string]recordedDispatch)
+		store.data.Logs = make(map[string][]LogEntry)
 		return store, nil
 	}
 	if err != nil {
@@ -50,6 +52,9 @@ func Open(path string) (*Store, error) {
 	}
 	if store.data.State == nil || store.data.Journal == nil {
 		return nil, errors.New("invalid simulator state")
+	}
+	if store.data.Logs == nil {
+		store.data.Logs = make(map[string][]LogEntry)
 	}
 	// A previous process may have exited after rename and before directory sync.
 	store.pendingDirectory = true
@@ -138,11 +143,17 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 		s.data.State[c.DeviceID] = next
 	}
 	s.data.Journal[c.DispatchID] = recordedDispatch{RequestHash: hash, Reply: reply}
+	oldLogs := s.recordLog(c.DeviceID, c.Kind, reply.Outcome)
 	if err := s.save(); err != nil {
 		if s.pendingDirectory {
 			return protocol.Reply{}, Unavailable
 		}
 		delete(s.data.Journal, c.DispatchID)
+		if oldLogs == nil {
+			delete(s.data.Logs, c.DeviceID)
+		} else {
+			s.data.Logs[c.DeviceID] = oldLogs
+		}
 		if known {
 			s.data.State[c.DeviceID] = old
 		} else {
