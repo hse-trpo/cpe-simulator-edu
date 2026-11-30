@@ -7,7 +7,7 @@ import (
 	"nms.local/simulator/internal/journal"
 )
 
-func readL2[T any](store *journal.Store, token, version string, fetch func(string) (T, bool, bool)) http.HandlerFunc {
+func readConfiguration[T any](store *journal.Store, token, version string, fetch func(string) (T, bool, bool)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !commandAuthorized(r, token) {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)

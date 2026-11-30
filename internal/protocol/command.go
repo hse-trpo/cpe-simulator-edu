@@ -31,6 +31,7 @@ type Result struct {
 	Interface *InterfaceReceipt `json:"interface,omitempty"`
 	VLAN      *VLANReceipt      `json:"vlan,omitempty"`
 	Bridge    *BridgeReceipt    `json:"bridge,omitempty"`
+	WAN       *WANReceipt       `json:"wan,omitempty"`
 }
 
 // InterfaceReceipt records the applied intent against the observed revision.
@@ -51,6 +52,14 @@ type Reply struct {
 
 // Clone returns a reply that can be modified without changing stored state.
 func (r Reply) Clone() Reply {
+	if r.Result.WAN != nil {
+		result := *r.Result.WAN
+		if result.Intent.Channel != nil {
+			channel := *result.Intent.Channel
+			result.Intent.Channel = &channel
+		}
+		r.Result.WAN = &result
+	}
 	if r.Result.Bridge != nil {
 		result := *r.Result.Bridge
 		result.Intent = result.Intent.Clone()

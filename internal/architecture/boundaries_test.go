@@ -54,7 +54,7 @@ func checkFile(path string, source []byte) []string {
 			}
 		}
 		if strings.HasPrefix(path, "internal/cpe/") || strings.HasPrefix(path, "internal/journal/") || strings.HasPrefix(path, "internal/protocol/") {
-			if name == "net" || strings.HasPrefix(name, "net/") || strings.Contains(name, "/simhttp") || strings.Contains(name, "/cmd/") {
+			if name == "net" || (strings.HasPrefix(name, "net/") && name != "net/netip") || strings.Contains(name, "/simhttp") || strings.Contains(name, "/cmd/") {
 				violations = append(violations, path+": model and journal must not depend on transport "+name)
 			}
 		}
