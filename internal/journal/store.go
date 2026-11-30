@@ -27,6 +27,7 @@ type document struct {
 	InterfaceMTU map[string]cpe.InterfaceMTU `json:"interfaceMtu,omitempty"`
 	VLAN         map[string]cpe.VLANState    `json:"vlan,omitempty"`
 	WAN          map[string]cpe.WANState     `json:"wan,omitempty"`
+	LAN          map[string]cpe.LANState     `json:"lan,omitempty"`
 }
 
 // Store owns the actuator projection and its durable dispatch receipts.
@@ -46,6 +47,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	store.data.InterfaceMTU = make(map[string]cpe.InterfaceMTU)
 	store.data.VLAN = make(map[string]cpe.VLANState)
 	store.data.WAN = make(map[string]cpe.WANState)
+	store.data.LAN = make(map[string]cpe.LANState)
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		store.data.State = make(map[string]cpe.State)
@@ -65,7 +67,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	if store.data.Logs == nil {
 		store.data.Logs = make(map[string][]LogEntry)
 	}
-	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil {
+	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil {
 		return nil, errors.New("invalid simulator network state")
 	}
 	// A previous process may have exited after rename and before directory sync.
@@ -130,6 +132,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	var vlanChange cpe.VLANIntent
 	var bridgeChange cpe.BridgeIntent
 	var wanChange cpe.WANIntent
+	var lanChange cpe.LANIntent
 	if configuration {
 		var valid bool
 		switch c.Kind {
@@ -137,6 +140,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			vlanChange, valid = protocol.DecodeVLANIntent(c.Payload)
 		case cpe.WANChangeKind:
 			wanChange, valid = protocol.DecodeWANIntent(c.Payload)
+		case cpe.LANChangeKind:
+			lanChange, valid = protocol.DecodeLANIntent(c.Payload)
 		default:
 			bridgeChange, valid = protocol.DecodeBridgeIntent(c.Kind, c.Payload)
 		}
@@ -176,6 +181,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	oldMTU, hadMTU := s.data.InterfaceMTU[c.DeviceID]
 	oldVLAN, hadVLAN := s.data.VLAN[c.DeviceID]
 	oldWAN, hadWAN := s.data.WAN[c.DeviceID]
+	oldLAN, hadLAN := s.data.LAN[c.DeviceID]
 	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
 		Outcome: "refused"}
 	switch {
@@ -188,12 +194,20 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			s.data.VLAN[c.DeviceID] = next
 		}
 	case configuration && c.Kind == cpe.WANChangeKind:
-		next, code := s.catalog.ApplyWAN(c.DeviceID, c.Scenario, wanChange, oldWAN, time.Now().UTC())
+		next, code := s.catalog.ApplyWAN(c.DeviceID, c.Scenario, wanChange, oldWAN, oldLAN, time.Now().UTC())
 		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
 		if code == "applied" {
 			reply.Outcome = "succeeded"
 			reply.Result.WAN = &protocol.WANReceipt{Intent: wanChange, Revision: next.Revision}
 			s.data.WAN[c.DeviceID] = next
+		}
+	case configuration && c.Kind == cpe.LANChangeKind:
+		next, code := s.catalog.ApplyLAN(c.DeviceID, c.Scenario, lanChange, oldLAN, oldWAN, time.Now().UTC())
+		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
+		if code == "applied" {
+			reply.Outcome = "succeeded"
+			reply.Result.LAN = &protocol.LANReceipt{Intent: lanChange, Revision: next.Revision}
+			s.data.LAN[c.DeviceID] = next
 		}
 	case configuration:
 		next, code := s.catalog.ApplyBridge(c.DeviceID, c.Kind, c.Scenario, bridgeChange, oldVLAN)
@@ -227,17 +241,14 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			return protocol.Reply{}, Unavailable
 		}
 		delete(s.data.Journal, c.DispatchID)
-		if configuration && c.Kind == cpe.WANChangeKind && reply.Outcome == "succeeded" {
-			if hadWAN {
-				s.data.WAN[c.DeviceID] = oldWAN
-			} else {
-				delete(s.data.WAN, c.DeviceID)
-			}
-		} else if configuration && reply.Outcome == "succeeded" {
-			if hadVLAN {
-				s.data.VLAN[c.DeviceID] = oldVLAN
-			} else {
-				delete(s.data.VLAN, c.DeviceID)
+		if configuration && reply.Outcome == "succeeded" {
+			switch c.Kind {
+			case cpe.WANChangeKind:
+				restoreEntry(s.data.WAN, c.DeviceID, oldWAN, hadWAN)
+			case cpe.LANChangeKind:
+				restoreEntry(s.data.LAN, c.DeviceID, oldLAN, hadLAN)
+			default:
+				restoreEntry(s.data.VLAN, c.DeviceID, oldVLAN, hadVLAN)
 			}
 		}
 		if oldLogs == nil {
@@ -258,6 +269,14 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 		return protocol.Reply{}, Unavailable
 	}
 	return reply.Clone(), Confirmed
+}
+
+func restoreEntry[T any](items map[string]T, id string, value T, existed bool) {
+	if existed {
+		items[id] = value
+	} else {
+		delete(items, id)
+	}
 }
 
 // Status describes the application outcome independently of the HTTP response.
@@ -288,19 +307,26 @@ func (s *Store) Interfaces(id string) ([]cpe.Interface, bool) {
 	if s.pendingDirectory {
 		return nil, false
 	}
-	if wan, supported := s.catalog.WAN(id, s.data.WAN[id], time.Now().UTC()); supported {
-		ports := make([]cpe.Interface, 0, len(wan.Ports))
-		for _, id := range wan.Ports {
-			row := cpe.Interface{ID: id, Kind: "ethernet", Revision: wan.Revision, MTU: 1500,
+	observedAt := time.Now().UTC()
+	if wan, supported := s.catalog.WAN(id, s.data.WAN[id], observedAt); supported {
+		ports := make([]cpe.Interface, 0, len(wan.Ports)+1)
+		for _, port := range wan.Ports {
+			row := cpe.Interface{ID: port, Kind: "ethernet", Revision: wan.Revision, MTU: 1500,
 				Link: "up", SpeedMbps: 1000, Addresses: []string{}}
 			for _, channel := range wan.Channels {
-				if channel.Interface == id && channel.EffectiveAddress != "" {
+				if channel.Interface == port && channel.EffectiveAddress != "" {
 					row.Addresses = append(row.Addresses, channel.EffectiveAddress)
 				}
 			}
 			ports = append(ports, row)
 		}
-		return ports, true
+		lan, _ := s.catalog.LAN(id, s.data.LAN[id], observedAt)
+		local := cpe.Interface{ID: lan.Interface, Kind: "ethernet", Revision: lan.Revision, MTU: 1500,
+			Link: "up", SpeedMbps: 1000, Addresses: []string{}}
+		if lan.Config != nil {
+			local.Addresses = append(local.Addresses, lan.Config.Address)
+		}
+		return append(ports, local), true
 	}
 	return s.catalog.Interfaces(id, s.data.InterfaceMTU[id]), true
 }
@@ -349,5 +375,16 @@ func (s *Store) WAN(id string) (snapshot cpe.WANSnapshot, supported, ready bool)
 		return cpe.WANSnapshot{}, false, false
 	}
 	snapshot, supported = s.catalog.WAN(id, s.data.WAN[id], time.Now().UTC())
+	return snapshot, supported, true
+}
+
+// LAN reads local addressing and leases after confirming journal durability.
+func (s *Store) LAN(id string) (snapshot cpe.LANSnapshot, supported, ready bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.confirmDirectory(); err != nil {
+		return cpe.LANSnapshot{}, false, false
+	}
+	snapshot, supported = s.catalog.LAN(id, s.data.LAN[id], time.Now().UTC())
 	return snapshot, supported, true
 }

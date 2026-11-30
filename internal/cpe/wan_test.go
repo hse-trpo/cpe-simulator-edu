@@ -15,11 +15,11 @@ func TestWANLeaseLifecycleChangesRouteWithoutChangingRevision(t *testing.T) {
 	dhcp := WANConfig{Name: "Основной", Interface: "wan1", Mode: "dhcp", Distance: 1, Enabled: true}
 	fallback := WANConfig{Name: "Резерв", Interface: "wan2", Mode: "static", Distance: 5, Enabled: true,
 		Address: "203.0.113.10/31", Gateway: "203.0.113.11"}
-	next, code := catalog.ApplyWAN(configuredID, "success", WANIntent{1, "save_channel", "", &dhcp}, WANState{}, start)
+	next, code := catalog.ApplyWAN(configuredID, "success", WANIntent{1, "save_channel", "", &dhcp}, WANState{}, LANState{}, start)
 	if code != "applied" {
 		t.Fatal(code)
 	}
-	next, code = catalog.ApplyWAN(configuredID, "success", WANIntent{2, "save_channel", "", &fallback}, next, start)
+	next, code = catalog.ApplyWAN(configuredID, "success", WANIntent{2, "save_channel", "", &fallback}, next, LANState{}, start)
 	if code != "applied" {
 		t.Fatal(code)
 	}
@@ -40,7 +40,7 @@ func TestWANLeaseLifecycleChangesRouteWithoutChangingRevision(t *testing.T) {
 		}
 	}
 	fallback.Interface = "lan1"
-	if _, code := catalog.ApplyWAN(configuredID, "success", WANIntent{3, "save_channel", fallback.Name, &fallback}, next, start); code != "invalid_wan_change" {
+	if _, code := catalog.ApplyWAN(configuredID, "success", WANIntent{3, "save_channel", fallback.Name, &fallback}, next, LANState{}, start); code != "invalid_wan_change" {
 		t.Fatal("protected LAN target accepted: " + code)
 	}
 }

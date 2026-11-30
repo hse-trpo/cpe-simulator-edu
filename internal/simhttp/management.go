@@ -69,7 +69,11 @@ func decodeManagement(body io.Reader, version string) (protocol.Request, bool) {
 
 func validManagementKind(version, kind string) bool {
 	if version == protocol.ConfigVersion {
-		return kind == cpe.VLANChangeKind || kind == cpe.BridgeChangeKind || kind == cpe.BridgePortChangeKind || kind == cpe.WANChangeKind
+		switch kind {
+		case cpe.VLANChangeKind, cpe.BridgeChangeKind, cpe.BridgePortChangeKind, cpe.WANChangeKind, cpe.LANChangeKind:
+			return true
+		}
+		return false
 	}
 	if version == protocol.InterfaceVersion {
 		return kind == cpe.InterfaceMTUKind

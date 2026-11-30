@@ -26,6 +26,7 @@ func NewHandler(token string, store *journal.Store) http.Handler {
 	mux.HandleFunc("GET /vlan/v1/{id}", readConfiguration(store, token, "nms-device-vlan/1", store.VLAN))
 	mux.HandleFunc("GET /bridge/v1/{id}", readConfiguration(store, token, "nms-device-bridge/1", store.Bridge))
 	mux.HandleFunc("GET /wan/v1/{id}", readConfiguration(store, token, "nms-device-wan/1", store.WAN))
+	mux.HandleFunc("GET /lan/v1/{id}", readConfiguration(store, token, "nms-device-lan/1", store.LAN))
 	mux.HandleFunc("POST /commands/v1", commandHandler(token, store.Catalog()))
 	mux.HandleFunc("POST /commands/v2", manage(store, token, protocol.Version))
 	mux.HandleFunc("GET /commands/v2/results/{id}", lookup(store, token, protocol.Version))

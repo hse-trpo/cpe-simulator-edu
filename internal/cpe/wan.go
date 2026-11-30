@@ -136,7 +136,7 @@ func fixtureLease(port string) (string, string) {
 }
 
 // ApplyWAN applies one guarded change to the dedicated uplink domain.
-func (c Catalog) ApplyWAN(id, scenario string, intent WANIntent, state WANState, now time.Time) (WANState, string) {
+func (c Catalog) ApplyWAN(id, scenario string, intent WANIntent, state WANState, lan LANState, now time.Time) (WANState, string) {
 	view, supported := c.WAN(id, state, now)
 	switch {
 	case !supported:
@@ -163,6 +163,9 @@ func (c Catalog) ApplyWAN(id, scenario string, intent WANIntent, state WANState,
 		config := intent.Channel
 		if !validWAN(config) {
 			return state, "invalid_wan_change"
+		}
+		if lan.Config != nil && lanWANConflict(lan.Config.Address, *config) {
+			return state, "lan_wan_conflict"
 		}
 		for i, existing := range rows {
 			if i != index && wanConflict(*config, existing.WANConfig) {
