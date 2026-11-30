@@ -4,30 +4,28 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"nms.local/simulator/internal/journal"
-	"nms.local/simulator/internal/protocol"
 	"strings"
 	"time"
+
+	"nms.local/simulator/internal/cpe"
+	"nms.local/simulator/internal/journal"
+	"nms.local/simulator/internal/protocol"
 )
 
-func manage(s *journal.Store, token string) http.HandlerFunc {
+func manage(s *journal.Store, token, version string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !commandAuthorized(r, token) {
 			http.Error(w, "Unauthorized", 401)
 			return
 		}
-		var command protocol.Request
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&command) != nil || decoder.Decode(new(any)) != io.EOF ||
-			command.Version != protocol.Version || !uuidPattern.MatchString(command.DispatchID) ||
+		command, valid := decodeManagement(http.MaxBytesReader(w, r.Body, 8192), version)
+		if !valid ||
+			command.Version != version || !uuidPattern.MatchString(command.DispatchID) ||
 			!uuidPattern.MatchString(command.DeviceID) || !strings.HasPrefix(string(command.Payload), "{") {
 			http.Error(w, "Invalid command", 400)
 			return
 		}
-		switch command.Kind {
-		case "config.ntp", "device.reboot", "firmware.install":
-		default:
+		if !validManagementKind(version, command.Kind) {
 			http.Error(w, "Invalid kind", 400)
 			return
 		}
@@ -44,8 +42,11 @@ func manage(s *journal.Store, token string) http.HandlerFunc {
 		}
 		if status != journal.Confirmed {
 			code := http.StatusServiceUnavailable
-			if status == journal.Conflict {
+			switch status {
+			case journal.Conflict:
 				code = http.StatusConflict
+			case journal.InvalidRequest:
+				code = http.StatusBadRequest
 			}
 			http.Error(w, http.StatusText(code), code)
 			return
@@ -55,7 +56,29 @@ func manage(s *journal.Store, token string) http.HandlerFunc {
 	}
 }
 
-func lookup(s *journal.Store, token string) http.HandlerFunc {
+func decodeManagement(body io.Reader, version string) (protocol.Request, bool) {
+	if version == protocol.InterfaceVersion {
+		return protocol.DecodeInterfaceCommand(body)
+	}
+	var command protocol.Request
+	decoder := json.NewDecoder(body)
+	decoder.DisallowUnknownFields()
+	valid := decoder.Decode(&command) == nil && decoder.Decode(new(any)) == io.EOF
+	return command, valid
+}
+
+func validManagementKind(version, kind string) bool {
+	if version == protocol.InterfaceVersion {
+		return kind == cpe.InterfaceMTUKind
+	}
+	switch kind {
+	case "config.ntp", "device.reboot", "firmware.install":
+		return true
+	}
+	return false
+}
+
+func lookup(s *journal.Store, token, version string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !commandAuthorized(r, token) {
 			http.Error(w, "Unauthorized", 401)
@@ -66,10 +89,11 @@ func lookup(s *journal.Store, token string) http.HandlerFunc {
 			http.Error(w, "Receipt durability unconfirmed", 503)
 			return
 		}
-		if status == journal.NoReply {
+		if status == journal.NoReply || reply.Version != version {
 			http.NotFound(w, r)
 			return
 		}
+		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(reply)
 	}

@@ -5,9 +5,10 @@ import (
 	"net/http"
 
 	"nms.local/simulator/internal/cpe"
+	"nms.local/simulator/internal/journal"
 )
 
-func readInterfaces(token string) http.HandlerFunc {
+func readInterfaces(store *journal.Store, token string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !commandAuthorized(r, token) {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
@@ -18,7 +19,11 @@ func readInterfaces(token string) http.HandlerFunc {
 			http.Error(w, "Invalid device selector", http.StatusBadRequest)
 			return
 		}
-		interfaces := cpe.Interfaces(id)
+		interfaces, ready := store.Interfaces(id)
+		if !ready {
+			http.Error(w, "Interfaces unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		profile, _ := cpe.CommandProfile(id)
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")

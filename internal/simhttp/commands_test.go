@@ -55,6 +55,9 @@ func TestCapabilitiesUseAProtectedReadForTheRequestedDevice(t *testing.T) {
 		}
 		if test.bound {
 			want := []string{"diagnostic.ping", "config.ntp", "device.reboot", "firmware.install"}
+			if test.id == alpha {
+				want = append(want, "config.interface_mtu")
+			}
 			if reply.Profile != "nms-edu-cpe/v1" || !slices.Equal(reply.Commands, want) {
 				t.Fatalf("unexpected bound capability: %+v", reply)
 			}

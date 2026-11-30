@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
+
 	"nms.local/simulator/internal/cpe"
 	"nms.local/simulator/internal/journal"
-	"regexp"
+	"nms.local/simulator/internal/protocol"
 )
 
 const commandVersion = "nms-edu-command/1"
@@ -20,10 +22,12 @@ func NewHandler(token string, store *journal.Store) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /capabilities/v1/{id}", readCapabilities(token))
 	mux.HandleFunc("GET /logs/v1/{id}", readLogs(store, token))
-	mux.HandleFunc("GET /interfaces/v1/{id}", readInterfaces(token))
+	mux.HandleFunc("GET /interfaces/v1/{id}", readInterfaces(store, token))
 	mux.HandleFunc("POST /commands/v1", commandHandler(token))
-	mux.HandleFunc("POST /commands/v2", manage(store, token))
-	mux.HandleFunc("GET /commands/v2/results/{id}", lookup(store, token))
+	mux.HandleFunc("POST /commands/v2", manage(store, token, protocol.Version))
+	mux.HandleFunc("GET /commands/v2/results/{id}", lookup(store, token, protocol.Version))
+	mux.HandleFunc("POST /commands/v3", manage(store, token, protocol.InterfaceVersion))
+	mux.HandleFunc("GET /commands/v3/results/{id}", lookup(store, token, protocol.InterfaceVersion))
 	return mux
 }
 

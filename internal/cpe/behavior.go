@@ -7,6 +7,9 @@ import (
 	"slices"
 )
 
+const alphaDeviceID = "10000000-0000-4000-8000-000000000001"
+const betaDeviceID = "10000000-0000-4000-8000-000000000002"
+
 // NTPConfig contains the simulated applied NTP configuration.
 type NTPConfig struct {
 	Enabled bool     `json:"enabled"`
@@ -44,14 +47,17 @@ type Command struct {
 
 // KnownDevice reports whether the simulator has a binding for this CPE ID.
 func KnownDevice(id string) bool {
-	return id == "10000000-0000-4000-8000-000000000001" ||
-		id == "10000000-0000-4000-8000-000000000002"
+	return id == alphaDeviceID || id == betaDeviceID
 }
 
 // CommandProfile describes the operations available for a bound synthetic device.
 func CommandProfile(id string) (string, []string) {
 	if KnownDevice(id) {
-		return "nms-edu-cpe/v1", []string{"diagnostic.ping", "config.ntp", "device.reboot", "firmware.install"}
+		commands := []string{"diagnostic.ping", "config.ntp", "device.reboot", "firmware.install"}
+		if id == alphaDeviceID {
+			commands = append(commands, InterfaceMTUKind)
+		}
+		return "nms-edu-cpe/v1", commands
 	}
 	return "", []string{}
 }

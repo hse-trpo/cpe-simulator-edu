@@ -10,6 +10,9 @@ import (
 // Version identifies the management command and receipt wire protocol.
 const Version = "nms-edu-command/2"
 
+// InterfaceVersion isolates per-interface receipts from v2 installed state.
+const InterfaceVersion = "nms-device-command/3"
+
 // Request is the original command envelope used for dispatch identity and replay.
 type Request struct {
 	Version    string          `json:"version"`
@@ -22,8 +25,15 @@ type Request struct {
 
 // Result describes the simulator outcome and optional confirmed device state.
 type Result struct {
-	Code  string     `json:"code"`
-	State *cpe.State `json:"state,omitempty"`
+	Code      string            `json:"code"`
+	State     *cpe.State        `json:"state,omitempty"`
+	Interface *InterfaceReceipt `json:"interface,omitempty"`
+}
+
+// InterfaceReceipt records the applied intent against the observed revision.
+type InterfaceReceipt struct {
+	cpe.InterfaceMTUChange
+	Revision int64 `json:"revision"`
 }
 
 // Reply correlates the command result with its original device and dispatch.
@@ -33,10 +43,15 @@ type Reply struct {
 	DeviceID   string `json:"deviceId"`
 	Outcome    string `json:"outcome"`
 	Result     Result `json:"result"`
+	Kind       string `json:"kind,omitempty"`
 }
 
 // Clone returns a reply that can be modified without changing stored state.
 func (r Reply) Clone() Reply {
+	if r.Result.Interface != nil {
+		result := *r.Result.Interface
+		r.Result.Interface = &result
+	}
 	if r.Result.State != nil {
 		state := *r.Result.State
 		if state.NTP != nil {

@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"nms.local/simulator/internal/cpe"
-	"nms.local/simulator/internal/protocol"
 	"os"
 	"path/filepath"
 	"sync"
+
+	"nms.local/simulator/internal/cpe"
+	"nms.local/simulator/internal/protocol"
 )
 
 type recordedDispatch struct {
@@ -19,9 +20,10 @@ type recordedDispatch struct {
 }
 
 type document struct {
-	Logs    map[string][]LogEntry       `json:"logs,omitempty"`
-	State   map[string]cpe.State        `json:"state"`
-	Journal map[string]recordedDispatch `json:"journal"`
+	Logs         map[string][]LogEntry       `json:"logs,omitempty"`
+	State        map[string]cpe.State        `json:"state"`
+	Journal      map[string]recordedDispatch `json:"journal"`
+	InterfaceMTU map[string]cpe.InterfaceMTU `json:"interfaceMtu,omitempty"`
 }
 
 // Store owns the actuator projection and its durable dispatch receipts.
@@ -37,6 +39,7 @@ type Store struct {
 // An incomplete document fails closed, preserving its bytes for diagnosis.
 func Open(path string) (*Store, error) {
 	store := &Store{path: path, syncDirectory: syncCommandDirectory}
+	store.data.InterfaceMTU = make(map[string]cpe.InterfaceMTU)
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		store.data.State = make(map[string]cpe.State)
@@ -55,6 +58,9 @@ func Open(path string) (*Store, error) {
 	}
 	if store.data.Logs == nil {
 		store.data.Logs = make(map[string][]LogEntry)
+	}
+	if store.data.InterfaceMTU == nil {
+		return nil, errors.New("invalid simulator interface state")
 	}
 	// A previous process may have exited after rename and before directory sync.
 	store.pendingDirectory = true
@@ -113,6 +119,15 @@ func syncCommandDirectory(path string) error {
 // A repeated dispatch has the same wire hash and never repeats its effect.
 // Confirmed replies are detached snapshots, and failed sync withholds confirmation.
 func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
+	isInterface := c.Version == protocol.InterfaceVersion
+	var interfaceChange cpe.InterfaceMTUChange
+	if isInterface {
+		var valid bool
+		interfaceChange, valid = protocol.DecodeInterfaceMTU(c.Payload)
+		if !valid || c.Kind != cpe.InterfaceMTUKind {
+			return protocol.Reply{}, InvalidRequest
+		}
+	}
 	raw, err := json.Marshal(c)
 	if err != nil {
 		return protocol.Reply{}, Conflict
@@ -134,13 +149,25 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 		return protocol.Reply{}, NoReply
 	}
 	old, known := s.data.State[c.DeviceID]
-	next, code := cpe.Apply(protocol.Normalize(c), old)
+	oldMTU, hadMTU := s.data.InterfaceMTU[c.DeviceID]
 	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
-		Outcome: "refused", Result: protocol.Result{Code: code}}
-	if code == "applied" {
-		reply.Outcome = "succeeded"
-		reply.Result.State = &next
-		s.data.State[c.DeviceID] = next
+		Outcome: "refused"}
+	if isInterface {
+		next, code := cpe.ApplyInterfaceMTU(c.DeviceID, c.Scenario, interfaceChange, oldMTU)
+		reply.Version, reply.Kind, reply.Result.Code = protocol.InterfaceVersion, c.Kind, code
+		if code == "applied" {
+			reply.Outcome = "succeeded"
+			reply.Result.Interface = &protocol.InterfaceReceipt{InterfaceMTUChange: interfaceChange, Revision: next.Revision}
+			s.data.InterfaceMTU[c.DeviceID] = next
+		}
+	} else {
+		next, code := cpe.Apply(protocol.Normalize(c), old)
+		reply.Result.Code = code
+		if code == "applied" {
+			reply.Outcome = "succeeded"
+			reply.Result.State = &next
+			s.data.State[c.DeviceID] = next
+		}
 	}
 	s.data.Journal[c.DispatchID] = recordedDispatch{RequestHash: hash, Reply: reply}
 	oldLogs := s.recordLog(c.DeviceID, c.Kind, reply.Outcome)
@@ -159,6 +186,11 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 		} else {
 			delete(s.data.State, c.DeviceID)
 		}
+		if hadMTU {
+			s.data.InterfaceMTU[c.DeviceID] = oldMTU
+		} else {
+			delete(s.data.InterfaceMTU, c.DeviceID)
+		}
 		return protocol.Reply{}, Unavailable
 	}
 	return reply.Clone(), Confirmed
@@ -176,7 +208,21 @@ const (
 	Conflict
 	// Unavailable means the journal could not confirm a durable result.
 	Unavailable
+	// InvalidRequest is a malformed versioned intent with no accepted effect.
+	InvalidRequest
 )
+
+// Interfaces returns the durable interface state without blocking on an in-flight write.
+func (s *Store) Interfaces(id string) ([]cpe.Interface, bool) {
+	if !s.mu.TryLock() {
+		return nil, false
+	}
+	defer s.mu.Unlock()
+	if s.pendingDirectory {
+		return nil, false
+	}
+	return cpe.Interfaces(id, s.data.InterfaceMTU[id]), true
+}
 
 // Lookup returns a detached durable receipt without executing the command.
 func (s *Store) Lookup(id string) (protocol.Reply, Status) {
