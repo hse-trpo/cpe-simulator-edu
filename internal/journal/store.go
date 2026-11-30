@@ -29,6 +29,7 @@ type document struct {
 	WAN          map[string]cpe.WANState     `json:"wan,omitempty"`
 	LAN          map[string]cpe.LANState     `json:"lan,omitempty"`
 	DNS          map[string]cpe.DNSState     `json:"dns,omitempty"`
+	Routes       map[string]cpe.RouteState   `json:"routes,omitempty"`
 }
 
 // Store owns the actuator projection and its durable dispatch receipts.
@@ -50,6 +51,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	store.data.WAN = make(map[string]cpe.WANState)
 	store.data.LAN = make(map[string]cpe.LANState)
 	store.data.DNS = make(map[string]cpe.DNSState)
+	store.data.Routes = make(map[string]cpe.RouteState)
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		store.data.State = make(map[string]cpe.State)
@@ -69,7 +71,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	if store.data.Logs == nil {
 		store.data.Logs = make(map[string][]LogEntry)
 	}
-	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil || store.data.DNS == nil {
+	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil || store.data.DNS == nil || store.data.Routes == nil {
 		return nil, errors.New("invalid simulator network state")
 	}
 	// A previous process may have exited after rename and before directory sync.
@@ -136,6 +138,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	var wanChange cpe.WANIntent
 	var lanChange cpe.LANIntent
 	var dnsChange cpe.DNSIntent
+	var routeChange cpe.RouteIntent
 	if configuration {
 		var valid bool
 		switch c.Kind {
@@ -147,6 +150,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			lanChange, valid = protocol.DecodeLANIntent(c.Payload)
 		case cpe.DNSChangeKind:
 			dnsChange, valid = protocol.DecodeDNSIntent(c.Payload)
+		case cpe.RouteChangeKind:
+			routeChange, valid = protocol.DecodeRouteIntent(c.Payload)
 		default:
 			bridgeChange, valid = protocol.DecodeBridgeIntent(c.Kind, c.Payload)
 		}
@@ -188,6 +193,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	oldWAN, hadWAN := s.data.WAN[c.DeviceID]
 	oldLAN, hadLAN := s.data.LAN[c.DeviceID]
 	oldDNS, hadDNS := s.data.DNS[c.DeviceID]
+	oldRoute, hadRoute := s.data.Routes[c.DeviceID]
 	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
 		Outcome: "refused"}
 	switch {
@@ -222,6 +228,14 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			reply.Outcome = "succeeded"
 			reply.Result.DNS = &protocol.DNSReceipt{Intent: dnsChange, Revision: next.Revision}
 			s.data.DNS[c.DeviceID] = next
+		}
+	case configuration && c.Kind == cpe.RouteChangeKind:
+		next, code := s.catalog.ApplyRoute(c.DeviceID, c.Scenario, routeChange, oldRoute)
+		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
+		if code == "applied" {
+			reply.Outcome = "succeeded"
+			reply.Result.Route = &protocol.RouteReceipt{Intent: routeChange, Revision: next.Revision}
+			s.data.Routes[c.DeviceID] = next
 		}
 	case configuration:
 		next, code := s.catalog.ApplyBridge(c.DeviceID, c.Kind, c.Scenario, bridgeChange, oldVLAN)
@@ -263,6 +277,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 				restoreEntry(s.data.LAN, c.DeviceID, oldLAN, hadLAN)
 			case cpe.DNSChangeKind:
 				restoreEntry(s.data.DNS, c.DeviceID, oldDNS, hadDNS)
+			case cpe.RouteChangeKind:
+				restoreEntry(s.data.Routes, c.DeviceID, oldRoute, hadRoute)
 			default:
 				restoreEntry(s.data.VLAN, c.DeviceID, oldVLAN, hadVLAN)
 			}
@@ -413,5 +429,16 @@ func (s *Store) DNS(id string) (snapshot cpe.DNSSnapshot, supported, ready bool)
 		return cpe.DNSSnapshot{}, false, false
 	}
 	snapshot, supported = s.catalog.DNS(id, s.data.DNS[id], time.Now().UTC())
+	return snapshot, supported, true
+}
+
+// Routes reads configured and observed routing from a single durable journal snapshot.
+func (s *Store) Routes(id string) (snapshot cpe.RouteSnapshot, supported, ready bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.confirmDirectory(); err != nil {
+		return cpe.RouteSnapshot{}, false, false
+	}
+	snapshot, supported = s.catalog.Routes(id, s.data.Routes[id], s.data.WAN[id], s.data.LAN[id], time.Now().UTC())
 	return snapshot, supported, true
 }
