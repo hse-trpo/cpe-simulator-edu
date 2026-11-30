@@ -70,6 +70,22 @@ func TestLANAndWANExcludeTheSameEffectiveNetworkInEitherOrder(t *testing.T) {
 	}
 }
 
+func TestLocalAllocatorRejectsAReservedRangeBetweenUsableEndpoints(t *testing.T) {
+	catalog := wiredCatalog(t)
+	config := LANConfig{Interface: "lan-service", Address: "200.0.0.1/1", Pool: &LANPool{
+		Name: "Broad", Network: "128.0.0.0/1", FirstAddress: "169.253.255.250", LastAddress: "169.255.0.10",
+		Gateway: "200.0.0.1", LeaseMinutes: 1, Enabled: true,
+	}}
+	intent := LANIntent{1, "save_lan", &config}
+	if _, code := catalog.ApplyLAN(configuredID, "success", intent, LANState{}, WANState{}, time.Now()); code != "invalid_lan_change" {
+		t.Fatalf("pool spanning link-local addresses returned %s", code)
+	}
+	config.Address, config.Pool = "240.0.0.1/24", nil
+	if _, code := catalog.ApplyLAN(configuredID, "success", intent, LANState{}, WANState{}, time.Now()); code != "invalid_lan_change" {
+		t.Fatalf("reserved local IPv4 address returned %s", code)
+	}
+}
+
 func localConfig() LANConfig {
 	return LANConfig{Interface: "lan-service", Address: "192.0.2.1/24", Pool: &LANPool{
 		Name: "Local", Network: "192.0.2.0/24", FirstAddress: "192.0.2.10", LastAddress: "192.0.2.20",

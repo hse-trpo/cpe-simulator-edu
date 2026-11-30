@@ -12,6 +12,12 @@ const LANChangeKind = "config.lan"
 const lanServicePort = "lan-service"
 const localClientDelay = 2 * time.Second
 
+var reservedLANRanges = [...]struct{ first, last netip.Addr }{
+	{netip.AddrFrom4([4]byte{127, 0, 0, 0}), netip.AddrFrom4([4]byte{127, 255, 255, 255})},
+	{netip.AddrFrom4([4]byte{169, 254, 0, 0}), netip.AddrFrom4([4]byte{169, 254, 255, 255})},
+	{netip.AddrFrom4([4]byte{224, 0, 0, 0}), netip.AddrFrom4([4]byte{255, 255, 255, 255})},
+}
+
 // LANPool describes the range and settings advertised to local clients.
 type LANPool struct {
 	Name         string `json:"name"`
@@ -176,7 +182,7 @@ func validLAN(config *LANConfig) bool {
 	}
 	prefix, err := netip.ParsePrefix(config.Address)
 	if err != nil || !prefix.Addr().Is4() || prefix.String() != config.Address ||
-		prefix.Bits() < 1 || prefix.Bits() > 30 || !usableHost(prefix, prefix.Addr()) {
+		prefix.Bits() < 1 || prefix.Bits() > 30 || !usableHost(prefix, prefix.Addr()) || !assignableLANRange(prefix.Addr(), prefix.Addr()) {
 		return false
 	}
 	pool := config.Pool
@@ -189,8 +195,17 @@ func validLAN(config *LANConfig) bool {
 	}
 	first, ok := lanPoolAddress(prefix, pool.FirstAddress)
 	last, endOK := lanPoolAddress(prefix, pool.LastAddress)
-	return ok && endOK && first.Compare(last) <= 0 &&
+	return ok && endOK && first.Compare(last) <= 0 && assignableLANRange(first, last) &&
 		(prefix.Addr().Compare(first) < 0 || prefix.Addr().Compare(last) > 0)
+}
+
+func assignableLANRange(first, last netip.Addr) bool {
+	for _, reserved := range reservedLANRanges {
+		if first.Compare(reserved.last) <= 0 && last.Compare(reserved.first) >= 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func lanPoolAddress(prefix netip.Prefix, raw string) (netip.Addr, bool) {
