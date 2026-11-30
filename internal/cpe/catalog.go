@@ -79,7 +79,7 @@ func (c Catalog) CommandProfile(id string) (string, []string) {
 	case switching:
 		commands = append(commands, VLANChangeKind, BridgeChangeKind, BridgePortChangeKind)
 	case wired:
-		commands = append(commands, WANChangeKind, LANChangeKind)
+		commands = append(commands, WANChangeKind, LANChangeKind, DNSChangeKind)
 	}
 	return commandProfile, commands
 }

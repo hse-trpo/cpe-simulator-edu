@@ -28,6 +28,7 @@ type document struct {
 	VLAN         map[string]cpe.VLANState    `json:"vlan,omitempty"`
 	WAN          map[string]cpe.WANState     `json:"wan,omitempty"`
 	LAN          map[string]cpe.LANState     `json:"lan,omitempty"`
+	DNS          map[string]cpe.DNSState     `json:"dns,omitempty"`
 }
 
 // Store owns the actuator projection and its durable dispatch receipts.
@@ -48,6 +49,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	store.data.VLAN = make(map[string]cpe.VLANState)
 	store.data.WAN = make(map[string]cpe.WANState)
 	store.data.LAN = make(map[string]cpe.LANState)
+	store.data.DNS = make(map[string]cpe.DNSState)
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		store.data.State = make(map[string]cpe.State)
@@ -67,7 +69,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	if store.data.Logs == nil {
 		store.data.Logs = make(map[string][]LogEntry)
 	}
-	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil {
+	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil || store.data.DNS == nil {
 		return nil, errors.New("invalid simulator network state")
 	}
 	// A previous process may have exited after rename and before directory sync.
@@ -133,6 +135,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	var bridgeChange cpe.BridgeIntent
 	var wanChange cpe.WANIntent
 	var lanChange cpe.LANIntent
+	var dnsChange cpe.DNSIntent
 	if configuration {
 		var valid bool
 		switch c.Kind {
@@ -142,6 +145,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			wanChange, valid = protocol.DecodeWANIntent(c.Payload)
 		case cpe.LANChangeKind:
 			lanChange, valid = protocol.DecodeLANIntent(c.Payload)
+		case cpe.DNSChangeKind:
+			dnsChange, valid = protocol.DecodeDNSIntent(c.Payload)
 		default:
 			bridgeChange, valid = protocol.DecodeBridgeIntent(c.Kind, c.Payload)
 		}
@@ -182,6 +187,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	oldVLAN, hadVLAN := s.data.VLAN[c.DeviceID]
 	oldWAN, hadWAN := s.data.WAN[c.DeviceID]
 	oldLAN, hadLAN := s.data.LAN[c.DeviceID]
+	oldDNS, hadDNS := s.data.DNS[c.DeviceID]
 	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
 		Outcome: "refused"}
 	switch {
@@ -208,6 +214,14 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			reply.Outcome = "succeeded"
 			reply.Result.LAN = &protocol.LANReceipt{Intent: lanChange, Revision: next.Revision}
 			s.data.LAN[c.DeviceID] = next
+		}
+	case configuration && c.Kind == cpe.DNSChangeKind:
+		next, code := s.catalog.ApplyDNS(c.DeviceID, c.Scenario, dnsChange, oldDNS)
+		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
+		if code == "applied" {
+			reply.Outcome = "succeeded"
+			reply.Result.DNS = &protocol.DNSReceipt{Intent: dnsChange, Revision: next.Revision}
+			s.data.DNS[c.DeviceID] = next
 		}
 	case configuration:
 		next, code := s.catalog.ApplyBridge(c.DeviceID, c.Kind, c.Scenario, bridgeChange, oldVLAN)
@@ -247,6 +261,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 				restoreEntry(s.data.WAN, c.DeviceID, oldWAN, hadWAN)
 			case cpe.LANChangeKind:
 				restoreEntry(s.data.LAN, c.DeviceID, oldLAN, hadLAN)
+			case cpe.DNSChangeKind:
+				restoreEntry(s.data.DNS, c.DeviceID, oldDNS, hadDNS)
 			default:
 				restoreEntry(s.data.VLAN, c.DeviceID, oldVLAN, hadVLAN)
 			}
@@ -386,5 +402,16 @@ func (s *Store) LAN(id string) (snapshot cpe.LANSnapshot, supported, ready bool)
 		return cpe.LANSnapshot{}, false, false
 	}
 	snapshot, supported = s.catalog.LAN(id, s.data.LAN[id], time.Now().UTC())
+	return snapshot, supported, true
+}
+
+// DNS reads the latest confirmed static DNS configuration.
+func (s *Store) DNS(id string) (snapshot cpe.DNSSnapshot, supported, ready bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.confirmDirectory(); err != nil {
+		return cpe.DNSSnapshot{}, false, false
+	}
+	snapshot, supported = s.catalog.DNS(id, s.data.DNS[id], time.Now().UTC())
 	return snapshot, supported, true
 }
