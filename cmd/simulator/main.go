@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"nms.local/simulator/internal/cpe"
 	"nms.local/simulator/internal/journal"
 	"nms.local/simulator/internal/signals"
 	"nms.local/simulator/internal/simhttp"
@@ -46,7 +47,19 @@ func run(ctx context.Context, args []string) error {
 	if len(token) != 64 {
 		return errors.New("missing command service credential")
 	}
-	store, err := journal.Open("/var/lib/simulator/commands.json")
+	var catalog cpe.Catalog
+	if path := os.Getenv("NMS_SIM_PROFILES_FILE"); path != "" {
+		file, err := os.Open(path)
+		if err != nil {
+			return errors.New("cannot open simulator profile manifest")
+		}
+		catalog, err = cpe.ReadCatalog(file)
+		file.Close()
+		if err != nil {
+			return err
+		}
+	}
+	store, err := journal.Open("/var/lib/simulator/commands.json", catalog)
 	if err != nil {
 		return err
 	}

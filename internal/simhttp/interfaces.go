@@ -24,7 +24,7 @@ func readInterfaces(store *journal.Store, token string) http.HandlerFunc {
 			http.Error(w, "Interfaces unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		profile, _ := cpe.CommandProfile(id)
+		profile, _ := store.Catalog().CommandProfile(id)
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(struct {

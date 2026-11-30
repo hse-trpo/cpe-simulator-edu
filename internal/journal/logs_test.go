@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"nms.local/simulator/internal/cpe"
 )
 
 func TestRecentLogsLoadsLegacyFileAndFailsFastWhileWriterHoldsLock(t *testing.T) {
@@ -12,7 +14,7 @@ func TestRecentLogsLoadsLegacyFileAndFailsFastWhileWriterHoldsLock(t *testing.T)
 	if err := os.WriteFile(path, []byte(`{"state":{},"journal":{}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	store, err := Open(path)
+	store, err := Open(path, cpe.Catalog{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +41,7 @@ func TestRecentLogsLoadsLegacyFileAndFailsFastWhileWriterHoldsLock(t *testing.T)
 }
 
 func TestRecentLogsBoundsRowsAndReturnsDetachedNewestFirstCopy(t *testing.T) {
-	store, err := Open(filepath.Join(t.TempDir(), "state.json"))
+	store, err := Open(filepath.Join(t.TempDir(), "state.json"), cpe.Catalog{})
 	if err != nil {
 		t.Fatal(err)
 	}

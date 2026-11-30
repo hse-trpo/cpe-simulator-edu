@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"nms.local/simulator/internal/cpe"
 	"nms.local/simulator/internal/journal"
 )
 
@@ -19,7 +18,7 @@ func readLogs(store *journal.Store, token string) http.HandlerFunc {
 			http.Error(w, "Invalid device selector", http.StatusBadRequest)
 			return
 		}
-		profile, _ := cpe.CommandProfile(id)
+		profile, _ := store.Catalog().CommandProfile(id)
 		entries := []journal.LogEntry{}
 		supported := profile != ""
 		if supported {

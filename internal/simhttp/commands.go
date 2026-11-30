@@ -20,10 +20,10 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 // Process configuration and listener lifetime belong to cmd/simulator.
 func NewHandler(token string, store *journal.Store) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /capabilities/v1/{id}", readCapabilities(token))
+	mux.HandleFunc("GET /capabilities/v1/{id}", readCapabilities(token, store.Catalog()))
 	mux.HandleFunc("GET /logs/v1/{id}", readLogs(store, token))
 	mux.HandleFunc("GET /interfaces/v1/{id}", readInterfaces(store, token))
-	mux.HandleFunc("POST /commands/v1", commandHandler(token))
+	mux.HandleFunc("POST /commands/v1", commandHandler(token, store.Catalog()))
 	mux.HandleFunc("POST /commands/v2", manage(store, token, protocol.Version))
 	mux.HandleFunc("GET /commands/v2/results/{id}", lookup(store, token, protocol.Version))
 	mux.HandleFunc("POST /commands/v3", manage(store, token, protocol.InterfaceVersion))
@@ -35,7 +35,7 @@ func commandAuthorized(r *http.Request, token string) bool {
 	return subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) == 1
 }
 
-func commandHandler(token string) http.HandlerFunc {
+func commandHandler(token string, catalog cpe.Catalog) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !commandAuthorized(r, token) {
 			http.Error(w, "Unauthorized", 401)
@@ -56,7 +56,7 @@ func commandHandler(token string) http.HandlerFunc {
 			http.Error(w, "Invalid command", 400)
 			return
 		}
-		outcome, err := cpe.Probe(command.DeviceID, command.Scenario)
+		outcome, err := catalog.Probe(command.DeviceID, command.Scenario)
 		if err != nil {
 			http.Error(w, "Invalid scenario", 400)
 			return

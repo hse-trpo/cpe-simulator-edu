@@ -28,6 +28,7 @@ type document struct {
 
 // Store owns the actuator projection and its durable dispatch receipts.
 type Store struct {
+	catalog          cpe.Catalog
 	mu               sync.Mutex
 	path             string
 	pendingDirectory bool
@@ -37,8 +38,8 @@ type Store struct {
 
 // Open loads the existing receipt format and confirms its directory before use.
 // An incomplete document fails closed, preserving its bytes for diagnosis.
-func Open(path string) (*Store, error) {
-	store := &Store{path: path, syncDirectory: syncCommandDirectory}
+func Open(path string, catalog cpe.Catalog) (*Store, error) {
+	store := &Store{path: path, catalog: catalog, syncDirectory: syncCommandDirectory}
 	store.data.InterfaceMTU = make(map[string]cpe.InterfaceMTU)
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -153,7 +154,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
 		Outcome: "refused"}
 	if isInterface {
-		next, code := cpe.ApplyInterfaceMTU(c.DeviceID, c.Scenario, interfaceChange, oldMTU)
+		next, code := s.catalog.ApplyInterfaceMTU(c.DeviceID, c.Scenario, interfaceChange, oldMTU)
 		reply.Version, reply.Kind, reply.Result.Code = protocol.InterfaceVersion, c.Kind, code
 		if code == "applied" {
 			reply.Outcome = "succeeded"
@@ -161,7 +162,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			s.data.InterfaceMTU[c.DeviceID] = next
 		}
 	} else {
-		next, code := cpe.Apply(protocol.Normalize(c), old)
+		next, code := s.catalog.Apply(protocol.Normalize(c), old)
 		reply.Result.Code = code
 		if code == "applied" {
 			reply.Outcome = "succeeded"
@@ -212,6 +213,9 @@ const (
 	InvalidRequest
 )
 
+// Catalog returns the immutable capability binding shared by the wire routes and journal.
+func (s *Store) Catalog() cpe.Catalog { return s.catalog }
+
 // Interfaces returns the durable interface state without blocking on an in-flight write.
 func (s *Store) Interfaces(id string) ([]cpe.Interface, bool) {
 	if !s.mu.TryLock() {
@@ -221,7 +225,7 @@ func (s *Store) Interfaces(id string) ([]cpe.Interface, bool) {
 	if s.pendingDirectory {
 		return nil, false
 	}
-	return cpe.Interfaces(id, s.data.InterfaceMTU[id]), true
+	return s.catalog.Interfaces(id, s.data.InterfaceMTU[id]), true
 }
 
 // Lookup returns a detached durable receipt without executing the command.

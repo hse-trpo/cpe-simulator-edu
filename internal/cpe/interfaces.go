@@ -26,10 +26,10 @@ func initialInterfaceMTU(current InterfaceMTU) InterfaceMTU {
 
 // ApplyInterfaceMTU compares the actual revision of the isolated data interface.
 // The control connection is outside this simulated path.
-func ApplyInterfaceMTU(id, scenario string, intent InterfaceMTUChange, current InterfaceMTU) (InterfaceMTU, string) {
+func (c Catalog) ApplyInterfaceMTU(id, scenario string, intent InterfaceMTUChange, current InterfaceMTU) (InterfaceMTU, string) {
 	current = initialInterfaceMTU(current)
 	switch {
-	case id != alphaDeviceID || intent.InterfaceID != "lan1":
+	case c.variant(id) != ethernet || intent.InterfaceID != "lan1":
 		return current, "device_unsupported"
 	case scenario == "refused":
 		return current, "actuator_refused"
@@ -55,9 +55,9 @@ type Interface struct {
 	Addresses []string `json:"addresses"`
 }
 
-// Interfaces exposes the extended interface capability on Alpha only.
-func Interfaces(id string, state InterfaceMTU) []Interface {
-	if id != alphaDeviceID {
+// Interfaces exposes the isolated data interface on devices with the ethernet variant.
+func (c Catalog) Interfaces(id string, state InterfaceMTU) []Interface {
+	if c.variant(id) != ethernet {
 		return []Interface{}
 	}
 	state = initialInterfaceMTU(state)

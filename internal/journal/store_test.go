@@ -3,6 +3,7 @@ package journal
 import (
 	"encoding/json"
 	"errors"
+	"nms.local/simulator/internal/cpe"
 	"nms.local/simulator/internal/protocol"
 	"os"
 	"path/filepath"
@@ -11,7 +12,7 @@ import (
 
 func TestManagementJournalSurvivesReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "commands.json")
-	store, err := Open(path)
+	store, err := Open(path, cpe.Catalog{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +23,7 @@ func TestManagementJournalSurvivesReopen(t *testing.T) {
 	if status != Confirmed || first.Outcome != "succeeded" || first.Result.State.NTPRevision != 2 {
 		t.Fatalf("%d %#v", status, first)
 	}
-	restored, err := Open(path)
+	restored, err := Open(path, cpe.Catalog{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func TestManagementJournalSurvivesReopen(t *testing.T) {
 
 func TestCommandReceiptWaitsForDirectorySync(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "commands.json")
-	store, err := Open(path)
+	store, err := Open(path, cpe.Catalog{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func TestCommandReceiptWaitsForDirectorySync(t *testing.T) {
 	if status != Confirmed || reply.Result.State == nil || reply.Result.State.RebootCount != 1 {
 		t.Fatalf("replay after sync returned %d %#v", status, reply)
 	}
-	restored, err := Open(path)
+	restored, err := Open(path, cpe.Catalog{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +85,7 @@ func TestCommandReceiptWaitsForDirectorySync(t *testing.T) {
 
 func TestCommandWriteFailureBeforeRenameAllowsRetry(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "missing")
-	store, err := Open(filepath.Join(dir, "commands.json"))
+	store, err := Open(filepath.Join(dir, "commands.json"), cpe.Catalog{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestCommandStoreRejectsIncompleteJournal(t *testing.T) {
 			if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Open(path); err == nil {
+			if _, err := Open(path, cpe.Catalog{}); err == nil {
 				t.Fatal("incomplete state was accepted")
 			}
 		})
@@ -121,7 +122,7 @@ func TestCommandStoreRejectsIncompleteJournal(t *testing.T) {
 }
 
 func TestRepliesDoNotExposeStoredState(t *testing.T) {
-	store, err := Open(filepath.Join(t.TempDir(), "commands.json"))
+	store, err := Open(filepath.Join(t.TempDir(), "commands.json"), cpe.Catalog{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,6 +25,7 @@ func checkFile(path string, source []byte) []string {
 				"context": true, "errors": true, "fmt": true, "io": true, "net/http": true, "os": true,
 				"os/signal": true, "syscall": true, "time": true,
 				"nms.local/simulator/internal/journal": true,
+				"nms.local/simulator/internal/cpe":     true,
 				"nms.local/simulator/internal/signals": true,
 				"nms.local/simulator/internal/simhttp": true,
 			}

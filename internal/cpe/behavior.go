@@ -45,27 +45,10 @@ type Command struct {
 	Firmware                 *Firmware
 }
 
-// KnownDevice reports whether the simulator has a binding for this CPE ID.
-func KnownDevice(id string) bool {
-	return id == alphaDeviceID || id == betaDeviceID
-}
-
-// CommandProfile describes the operations available for a bound synthetic device.
-func CommandProfile(id string) (string, []string) {
-	if KnownDevice(id) {
-		commands := []string{"diagnostic.ping", "config.ntp", "device.reboot", "firmware.install"}
-		if id == alphaDeviceID {
-			commands = append(commands, InterfaceMTUKind)
-		}
-		return "nms-edu-cpe/v1", commands
-	}
-	return "", []string{}
-}
-
 // Apply changes a registered synthetic device from a typed command.
 // Rejected operations leave the supplied state unchanged.
-func Apply(c Command, state State) (State, string) {
-	if !KnownDevice(c.DeviceID) {
+func (m Catalog) Apply(c Command, state State) (State, string) {
+	if m.variant(c.DeviceID) == "" {
 		return state, "device_unsupported"
 	}
 	if c.Scenario == "refused" {
@@ -108,8 +91,8 @@ type ProbeOutcome struct {
 }
 
 // Probe models a fixed educational probe without initiating network traffic.
-func Probe(deviceID, scenario string) (ProbeOutcome, error) {
-	if !KnownDevice(deviceID) {
+func (m Catalog) Probe(deviceID, scenario string) (ProbeOutcome, error) {
+	if m.variant(deviceID) == "" {
 		return ProbeOutcome{Outcome: "refused", Code: "device_unsupported"}, nil
 	}
 	switch scenario {

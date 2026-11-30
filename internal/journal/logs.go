@@ -2,8 +2,6 @@ package journal
 
 import (
 	"time"
-
-	"nms.local/simulator/internal/cpe"
 )
 
 const logCapacity = 64
@@ -20,7 +18,7 @@ type LogEntry struct {
 // Keeping the old slice intact permits rollback before an atomic rename.
 func (s *Store) recordLog(device, operation, outcome string) []LogEntry {
 	previous := s.data.Logs[device]
-	if profile, _ := cpe.CommandProfile(device); profile == "" {
+	if profile, _ := s.catalog.CommandProfile(device); profile == "" {
 		return previous
 	}
 	var topic string

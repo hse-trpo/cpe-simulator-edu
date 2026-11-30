@@ -9,7 +9,7 @@ import (
 
 const capabilitiesVersion = "nms-edu-capabilities/1"
 
-func readCapabilities(token string) http.HandlerFunc {
+func readCapabilities(token string, catalog cpe.Catalog) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !commandAuthorized(r, token) {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
@@ -20,7 +20,7 @@ func readCapabilities(token string) http.HandlerFunc {
 			http.Error(w, "Invalid device ID", http.StatusBadRequest)
 			return
 		}
-		profile, kinds := cpe.CommandProfile(id)
+		profile, kinds := catalog.CommandProfile(id)
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(struct {

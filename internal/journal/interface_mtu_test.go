@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"nms.local/simulator/internal/cpe"
 	"nms.local/simulator/internal/protocol"
 )
 
@@ -25,7 +27,7 @@ func TestInterfaceCASReopensWithItsReceiptAndIndependentLegacyState(t *testing.T
 	if err := os.WriteFile(path, []byte(old), 0600); err != nil {
 		t.Fatal(err)
 	}
-	store, err := Open(path)
+	store, err := Open(path, cpe.Catalog{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +60,7 @@ func TestInterfaceCASReopensWithItsReceiptAndIndependentLegacyState(t *testing.T
 	}
 	wantMTU := receipt.MTU
 	receipt.MTU = 99
-	restored, err := Open(path)
+	restored, err := Open(path, cpe.Catalog{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +82,7 @@ func TestInterfaceCASReopensWithItsReceiptAndIndependentLegacyState(t *testing.T
 }
 
 func TestInterfaceReadWithholdsUnconfirmedWrite(t *testing.T) {
-	store, err := Open(filepath.Join(t.TempDir(), "commands.json"))
+	store, err := Open(filepath.Join(t.TempDir(), "commands.json"), cpe.Catalog{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,5 +100,42 @@ func TestInterfaceReadWithholdsUnconfirmedWrite(t *testing.T) {
 	}
 	if current, available := store.Interfaces(interfaceDevice); !available || current[0].MTU != 1480 {
 		t.Fatalf("confirmed state not visible: %v", current)
+	}
+}
+
+func TestConfiguredInterfaceReopensWithStateAndHistoricalReceipt(t *testing.T) {
+	const device = "9a400000-0000-4000-8000-000000000033"
+	catalog, err := cpe.ReadCatalog(strings.NewReader("nms-sim-profiles/1\n" + device + "\tethernet\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "commands.json")
+	store, err := Open(path, catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation := interfaceCommand("configured", 1, 1420)
+	operation.DeviceID = device
+	if reply, status := store.Execute(operation); status != Confirmed || reply.Outcome != "succeeded" {
+		t.Fatalf("configured command status=%v outcome=%q", status, reply.Outcome)
+	}
+	reopened, err := Open(path, catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current, ready := reopened.Interfaces(device); !ready || len(current) != 1 || current[0].MTU != 1420 || current[0].Revision != 2 {
+		t.Fatalf("configured interface did not persist: %+v", current)
+	}
+	removed, err := Open(path, cpe.Catalog{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply, status := removed.Execute(operation); status != Confirmed || reply.Outcome != "succeeded" {
+		t.Fatalf("historical exact receipt was lost: %v %+v", status, reply)
+	}
+	conflicting := interfaceCommand(operation.DispatchID, 1, 1450)
+	conflicting.DeviceID = device
+	if _, status := removed.Execute(conflicting); status != Conflict {
+		t.Fatal("a different payload reused a historical dispatch")
 	}
 }

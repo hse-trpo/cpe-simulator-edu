@@ -5,15 +5,23 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"testing"
+
+	"nms.local/simulator/internal/cpe"
+	"nms.local/simulator/internal/journal"
 )
 
 func TestCapabilitiesUseAProtectedReadForTheRequestedDevice(t *testing.T) {
 	const alpha = "10000000-0000-4000-8000-000000000001"
 	const beta = "10000000-0000-4000-8000-000000000002"
 	const unbound = "10000000-0000-4000-8000-000000000099"
-	handler := NewHandler("fixture", nil)
+	store, err := journal.Open(filepath.Join(t.TempDir(), "commands.json"), cpe.Catalog{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler("fixture", store)
 	for _, test := range []struct {
 		id, credential string
 		status         int
@@ -85,7 +93,7 @@ func TestCommandsConfirmOnlyKnownTargets(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/commands/v1", bytes.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+tc.token)
 		recorder := httptest.NewRecorder()
-		commandHandler("fixture").ServeHTTP(recorder, req)
+		commandHandler("fixture", cpe.Catalog{}).ServeHTTP(recorder, req)
 		if recorder.Code != tc.status {
 			t.Errorf("HTTP %d expected %d", recorder.Code, tc.status)
 		}
