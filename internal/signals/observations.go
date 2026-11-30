@@ -9,19 +9,24 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"time"
 )
 
 const observationVersion = "nms-edu-observation/1"
+const temperatureVersion = "nms-edu-temperature/1"
+
+var temperaturePattern = regexp.MustCompile(`^-?(0|[1-9][0-9]{0,3})(\.[0-9]{1,2})?$`)
 
 // RunObservation parses the observation flags and submits a signal with the configured client.
 func RunObservation(ctx context.Context, args []string, out io.Writer, config Config) error {
 	flags := flag.NewFlagSet("observation", flag.ContinueOnError)
 	source := flags.String("source", "alpha", "alpha, beta or enrolled")
 	seq := flags.Int64("seq", 0, "positive observation sequence")
-	kind := flags.String("kind", "cpu.sample", "cpu.sample, link.up or link.down")
+	kind := flags.String("kind", "cpu.sample", "cpu.sample, link.up, link.down or temperature.sample")
 	cpu := flags.String("cpu", "missing", "percent or missing")
+	temperature := flags.String("temperature-c", "missing", "degrees Celsius or missing")
 	eventTime := flags.String("event-at", "", "RFC3339 event time")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -31,9 +36,12 @@ func RunObservation(ctx context.Context, args []string, out io.Writer, config Co
 		return errors.New("invalid sequence or timestamp")
 	}
 	switch *kind {
-	case "cpu.sample", "link.up", "link.down":
+	case "cpu.sample", "link.up", "link.down", "temperature.sample":
 	default:
 		return errors.New("unknown observation kind")
+	}
+	if *kind != "temperature.sample" && *temperature != "missing" {
+		return errors.New("temperature requires temperature.sample")
 	}
 	var value *int
 	if *cpu != "missing" {
@@ -47,9 +55,29 @@ func RunObservation(ctx context.Context, args []string, out io.Writer, config Co
 	if err != nil {
 		return err
 	}
-	sample := message("observation/"+identity, *seq, eventAt)
-	payload, err := json.Marshal(map[string]any{"version": observationVersion, "eventId": sample.EventID,
-		"sequence": sample.Sequence, "kind": *kind, "cpuPercent": value, "eventAt": sample.EventAt})
+	namespace := "observation/"
+	version := observationVersion
+	measurement := map[string]any{"cpuPercent": value}
+	if *kind == "temperature.sample" {
+		namespace = "temperature/"
+		version = temperatureVersion
+		var reading json.RawMessage = []byte("null")
+		if *temperature != "missing" {
+			degrees, err := strconv.ParseFloat(*temperature, 64)
+			if err != nil || !temperaturePattern.MatchString(*temperature) || degrees < -273.15 || degrees > 1000 {
+				return errors.New("invalid temperature in degrees Celsius")
+			}
+			reading = []byte(*temperature)
+		}
+		measurement = map[string]any{"temperatureC": reading}
+	}
+	sample := message(namespace+identity, *seq, eventAt)
+	measurement["version"] = version
+	measurement["eventId"] = sample.EventID
+	measurement["sequence"] = sample.Sequence
+	measurement["kind"] = *kind
+	measurement["eventAt"] = sample.EventAt
+	payload, err := json.Marshal(measurement)
 	if err != nil {
 		return err
 	}
