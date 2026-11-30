@@ -4,11 +4,10 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"nms.local/simulator/internal/cpe"
 	"nms.local/simulator/internal/journal"
 )
 
-func readVLAN(store *journal.Store, token string) http.HandlerFunc {
+func readL2[T any](store *journal.Store, token, version string, fetch func(string) (T, bool, bool)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !commandAuthorized(r, token) {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
@@ -19,24 +18,24 @@ func readVLAN(store *journal.Store, token string) http.HandlerFunc {
 			http.Error(w, "Invalid device selector", http.StatusBadRequest)
 			return
 		}
-		snapshot, supported, ready := store.VLAN(id)
+		snapshot, supported, ready := fetch(id)
 		if !ready {
-			http.Error(w, "VLAN snapshot unavailable", http.StatusServiceUnavailable)
+			http.Error(w, "Network snapshot unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		profile, _ := store.Catalog().CommandProfile(id)
-		var observed *cpe.VLANSnapshot
+		var observed *T
 		if supported {
 			observed = &snapshot
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(struct {
-			Version   string            `json:"version"`
-			DeviceID  string            `json:"deviceId"`
-			Profile   string            `json:"profile"`
-			Supported bool              `json:"supported"`
-			Snapshot  *cpe.VLANSnapshot `json:"snapshot"`
-		}{"nms-device-vlan/1", id, profile, supported, observed})
+			Version   string `json:"version"`
+			DeviceID  string `json:"deviceId"`
+			Profile   string `json:"profile"`
+			Supported bool   `json:"supported"`
+			Snapshot  *T     `json:"snapshot"`
+		}{version, id, profile, supported, observed})
 	}
 }

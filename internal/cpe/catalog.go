@@ -76,7 +76,7 @@ func (c Catalog) CommandProfile(id string) (string, []string) {
 	case ethernet:
 		commands = append(commands, InterfaceMTUKind)
 	case switching:
-		commands = append(commands, VLANChangeKind)
+		commands = append(commands, VLANChangeKind, BridgeChangeKind, BridgePortChangeKind)
 	}
 	return commandProfile, commands
 }

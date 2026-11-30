@@ -123,12 +123,17 @@ func syncCommandDirectory(path string) error {
 // Confirmed replies are detached snapshots, and failed sync withholds confirmation.
 func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	isInterface := c.Version == protocol.InterfaceVersion
-	isVLAN := c.Version == protocol.ConfigVersion
+	isL2 := c.Version == protocol.ConfigVersion
 	var vlanChange cpe.VLANIntent
-	if isVLAN {
+	var bridgeChange cpe.BridgeIntent
+	if isL2 {
 		var valid bool
-		vlanChange, valid = protocol.DecodeVLANIntent(c.Payload)
-		if !valid || c.Kind != cpe.VLANChangeKind {
+		if c.Kind == cpe.VLANChangeKind {
+			vlanChange, valid = protocol.DecodeVLANIntent(c.Payload)
+		} else {
+			bridgeChange, valid = protocol.DecodeBridgeIntent(c.Kind, c.Payload)
+		}
+		if !valid {
 			return protocol.Reply{}, InvalidRequest
 		}
 	}
@@ -166,12 +171,20 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
 		Outcome: "refused"}
 	switch {
-	case isVLAN:
+	case isL2 && c.Kind == cpe.VLANChangeKind:
 		next, code := s.catalog.ApplyVLAN(c.DeviceID, c.Scenario, vlanChange, oldVLAN)
 		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
 		if code == "applied" {
 			reply.Outcome = "succeeded"
-			reply.Result.VLAN = &protocol.VLANReceipt{Intent: vlanChange, Revision: next.Revision}
+			reply.Result.VLAN = &protocol.VLANReceipt{Intent: vlanChange, Revision: next.L2Revision}
+			s.data.VLAN[c.DeviceID] = next
+		}
+	case isL2:
+		next, code := s.catalog.ApplyBridge(c.DeviceID, c.Kind, c.Scenario, bridgeChange, oldVLAN)
+		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
+		if code == "applied" {
+			reply.Outcome = "succeeded"
+			reply.Result.Bridge = &protocol.BridgeReceipt{Intent: bridgeChange, Revision: next.L2Revision}
 			s.data.VLAN[c.DeviceID] = next
 		}
 	case isInterface:
@@ -198,7 +211,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			return protocol.Reply{}, Unavailable
 		}
 		delete(s.data.Journal, c.DispatchID)
-		if isVLAN && reply.Outcome == "succeeded" {
+		if isL2 && reply.Outcome == "succeeded" {
 			if hadVLAN {
 				s.data.VLAN[c.DeviceID] = oldVLAN
 			} else {
@@ -278,5 +291,16 @@ func (s *Store) VLAN(id string) (snapshot cpe.VLANSnapshot, supported, ready boo
 		return cpe.VLANSnapshot{}, false, false
 	}
 	snapshot, supported = s.catalog.VLAN(id, s.data.VLAN[id])
+	return snapshot, supported, true
+}
+
+// Bridge returns a detached bridge and port snapshot only after journal durability.
+func (s *Store) Bridge(id string) (snapshot cpe.BridgeSnapshot, supported, ready bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.confirmDirectory(); err != nil {
+		return cpe.BridgeSnapshot{}, false, false
+	}
+	snapshot, supported = s.catalog.Bridge(id, s.data.VLAN[id])
 	return snapshot, supported, true
 }

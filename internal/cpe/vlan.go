@@ -61,19 +61,22 @@ func (v VLANIntent) Clone() VLANIntent {
 	return v
 }
 
-// VLANState contains the static records committed in the device journal.
+// VLANState contains the L2 configuration committed in the device journal.
 type VLANState struct {
-	Revision    int64            `json:"revision"`
-	Interfaces  []VLANInterface  `json:"interfaces"`
-	Memberships []VLANMembership `json:"memberships"`
+	L2Revision   int64                `json:"revision"`
+	Interfaces   []VLANInterface      `json:"interfaces"`
+	Memberships  []VLANMembership     `json:"memberships"`
+	BridgeConfig *BridgeConfiguration `json:"bridgeConfig,omitempty"`
 }
 
 // VLANSnapshot binds VLAN records to the current authorized data topology.
 type VLANSnapshot struct {
-	VLANState
-	Parents []VLANParent `json:"parents"`
-	Ports   []VLANPort   `json:"ports"`
-	Bridges []VLANBridge `json:"bridges"`
+	Revision    int64            `json:"revision"`
+	Interfaces  []VLANInterface  `json:"interfaces"`
+	Memberships []VLANMembership `json:"memberships"`
+	Parents     []VLANParent     `json:"parents"`
+	Ports       []VLANPort       `json:"ports"`
+	Bridges     []VLANBridge     `json:"bridges"`
 }
 
 // VLANParent advertises a current editable parent and its MTU ceiling.
@@ -100,21 +103,31 @@ func (c Catalog) VLAN(id string, state VLANState) (VLANSnapshot, bool) {
 	if c.variant(id) != switching {
 		return VLANSnapshot{}, false
 	}
-	state.Interfaces = append([]VLANInterface{}, state.Interfaces...)
-	state.Memberships = append([]VLANMembership{}, state.Memberships...)
-	if state.Revision == 0 {
-		state.Revision = 1
+	revision := state.L2Revision
+	if revision == 0 {
+		revision = 1
 	}
-	for i := range state.Memberships {
-		state.Memberships[i].Tagged = slices.Clone(state.Memberships[i].Tagged)
-		state.Memberships[i].Untagged = slices.Clone(state.Memberships[i].Untagged)
+	memberships := append([]VLANMembership{}, state.Memberships...)
+	for i := range memberships {
+		memberships[i].Tagged = slices.Clone(memberships[i].Tagged)
+		memberships[i].Untagged = slices.Clone(memberships[i].Untagged)
 	}
-	return VLANSnapshot{
-		VLANState: state,
-		Parents:   []VLANParent{{"lan1", 1500}, {"lan2", 1500}, {labBridge, 1500}},
-		Ports:     []VLANPort{{"lan1", true}, {"lan2", false}},
-		Bridges:   []VLANBridge{{labBridge, []string{"lan1", "lan2"}}},
-	}, true
+	configured := currentBridges(state.BridgeConfig)
+	view := VLANSnapshot{
+		Revision: revision, Interfaces: append([]VLANInterface{}, state.Interfaces...), Memberships: memberships,
+		Parents: []VLANParent{}, Ports: []VLANPort{}, Bridges: []VLANBridge{},
+	}
+	for _, port := range dataPorts() {
+		view.Parents = append(view.Parents, VLANParent{port, 1500})
+		view.Ports = append(view.Ports, VLANPort{port, configured.Ingress[port]})
+	}
+	for _, bridge := range configured.Bridges {
+		if bridge.Enabled {
+			view.Parents = append(view.Parents, VLANParent{bridge.Name, 1500})
+			view.Bridges = append(view.Bridges, VLANBridge{bridge.Name, bridge.Members})
+		}
+	}
+	return view, true
 }
 
 // ApplyVLAN validates the current topology and applies one row in the same
@@ -134,7 +147,9 @@ func (c Catalog) ApplyVLAN(id, scenario string, intent VLANIntent, state VLANSta
 	code := "invalid_vlan_change"
 	switch intent.Action {
 	case "save_interface", "delete_interface":
-		if intent.Membership == nil {
+		if intent.Membership == nil && (intent.Interface == nil || !slices.ContainsFunc(
+			currentBridges(state.BridgeConfig).Bridges, func(b BridgeSettings) bool { return b.Name == intent.Interface.Name },
+		)) {
 			code = updateVLANInterfaces(&snapshot, intent)
 		}
 	case "save_membership", "delete_membership":
@@ -146,7 +161,7 @@ func (c Catalog) ApplyVLAN(id, scenario string, intent VLANIntent, state VLANSta
 		return state, code
 	}
 	snapshot.Revision++
-	return snapshot.VLANState, code
+	return VLANState{snapshot.Revision, snapshot.Interfaces, snapshot.Memberships, state.BridgeConfig}, code
 }
 
 func updateVLANInterfaces(snapshot *VLANSnapshot, change VLANIntent) string {
@@ -210,11 +225,15 @@ func updateVLANMembership(snapshot *VLANSnapshot, change VLANIntent) string {
 		return "applied"
 	}
 	row := change.Membership
-	if row == nil || row.Bridge != labBridge || row.VLAN < 1 || row.VLAN > 4094 ||
+	if row == nil || row.VLAN < 1 || row.VLAN > 4094 ||
 		row.Tagged == nil || row.Untagged == nil || !slices.IsSorted(row.Tagged) || !slices.IsSorted(row.Untagged) {
 		return "invalid_vlan_change"
 	}
-	allowed := snapshot.Bridges[0].Ports
+	indexBridge := slices.IndexFunc(snapshot.Bridges, func(bridge VLANBridge) bool { return bridge.ID == row.Bridge })
+	if indexBridge < 0 {
+		return "invalid_vlan_change"
+	}
+	allowed := snapshot.Bridges[indexBridge].Ports
 	seen := map[string]bool{}
 	for _, group := range [][]string{row.Tagged, row.Untagged} {
 		for _, port := range group {

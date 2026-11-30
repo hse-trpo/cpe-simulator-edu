@@ -17,9 +17,9 @@ func TestVLANRevisionProtectsBridgeDependencies(t *testing.T) {
 	membership := VLANMembership{Bridge: labBridge, VLAN: 120, Tagged: []string{"lan1"}, Untagged: []string{"lan2"}}
 	first, code := catalog.ApplyVLAN(configuredID, "success", VLANIntent{
 		ExpectedRevision: 1, Action: "save_membership", Membership: &membership,
-	}, blank.VLANState)
-	if code != "applied" || first.Revision != 2 {
-		t.Fatalf("membership result %q, revision %d", code, first.Revision)
+	}, VLANState{})
+	if code != "applied" || first.L2Revision != 2 {
+		t.Fatalf("membership result %q, revision %d", code, first.L2Revision)
 	}
 	membership.Tagged[0] = "control"
 	if first.Memberships[0].Tagged[0] != "lan1" {
@@ -33,8 +33,8 @@ func TestVLANRevisionProtectsBridgeDependencies(t *testing.T) {
 	}
 	change.ExpectedRevision = 2
 	next, code := catalog.ApplyVLAN(configuredID, "success", change, first)
-	if code != "applied" || next.Revision != 3 {
-		t.Fatalf("interface result %q, revision %d", code, next.Revision)
+	if code != "applied" || next.L2Revision != 3 {
+		t.Fatalf("interface result %q, revision %d", code, next.L2Revision)
 	}
 	deletion := VLANIntent{ExpectedRevision: 3, Action: "delete_membership", Key: "bridge-local/120"}
 	if _, code = catalog.ApplyVLAN(configuredID, "success", deletion, next); code != "vlan_in_use" {
