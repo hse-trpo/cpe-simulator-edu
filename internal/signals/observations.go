@@ -18,7 +18,7 @@ const observationVersion = "nms-edu-observation/1"
 // RunObservation parses the observation flags and submits a signal with the configured client.
 func RunObservation(ctx context.Context, args []string, out io.Writer, config Config) error {
 	flags := flag.NewFlagSet("observation", flag.ContinueOnError)
-	source := flags.String("source", "alpha", "alpha or beta")
+	source := flags.String("source", "alpha", "alpha, beta or enrolled")
 	seq := flags.Int64("seq", 0, "positive observation sequence")
 	kind := flags.String("kind", "cpu.sample", "cpu.sample, link.up or link.down")
 	cpu := flags.String("cpu", "missing", "percent or missing")
@@ -29,16 +29,6 @@ func RunObservation(ctx context.Context, args []string, out io.Writer, config Co
 	eventAt, err := time.Parse(time.RFC3339Nano, *eventTime)
 	if err != nil || *seq < 1 || flags.NArg() > 0 {
 		return errors.New("invalid sequence or timestamp")
-	}
-	var token string
-	switch *source {
-	case "alpha":
-		token = config.AlphaToken
-	case "beta":
-		token = config.BetaToken
-	}
-	if len(token) != 48 {
-		return errors.New("unknown source or missing credential")
 	}
 	switch *kind {
 	case "cpu.sample", "link.up", "link.down":
@@ -53,7 +43,11 @@ func RunObservation(ctx context.Context, args []string, out io.Writer, config Co
 		}
 		value = &n
 	}
-	sample := message("observation/"+*source, *seq, eventAt)
+	token, identity, err := signalCredential(*source, config)
+	if err != nil {
+		return err
+	}
+	sample := message("observation/"+identity, *seq, eventAt)
 	payload, err := json.Marshal(map[string]any{"version": observationVersion, "eventId": sample.EventID,
 		"sequence": sample.Sequence, "kind": *kind, "cpuPercent": value, "eventAt": sample.EventAt})
 	if err != nil {

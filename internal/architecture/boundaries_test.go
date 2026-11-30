@@ -22,7 +22,7 @@ func checkFile(path string, source []byte) []string {
 		name, _ := strconv.Unquote(imp.Path.Value)
 		if strings.HasPrefix(path, "cmd/") {
 			allowed := map[string]bool{
-				"context": true, "errors": true, "fmt": true, "net/http": true, "os": true,
+				"context": true, "errors": true, "fmt": true, "io": true, "net/http": true, "os": true,
 				"os/signal": true, "syscall": true, "time": true,
 				"nms.local/simulator/internal/journal": true,
 				"nms.local/simulator/internal/signals": true,

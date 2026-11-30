@@ -76,27 +76,19 @@ func send(ctx context.Context, client *http.Client, token string, event heartbea
 // RunHeartbeat parses the heartbeat flags and submits a signal with the configured client.
 func RunHeartbeat(ctx context.Context, args []string, out io.Writer, config Config) error {
 	flags := flag.NewFlagSet("simulator", flag.ContinueOnError)
-	source := flags.String("source", "alpha", "registered source: alpha or beta")
+	source := flags.String("source", "alpha", "registered source: alpha, beta or enrolled")
 	seq := flags.Int64("seq", 0, "positive sequence (required)")
 	eventTime := flags.String("event-at", "", "RFC3339 event timestamp (required)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	var token string
-	switch *source {
-	case "alpha":
-		token = config.AlphaToken
-	case "beta":
-		token = config.BetaToken
-	default:
-		return errors.New("unknown fixture source")
-	}
-	if len(token) != 48 {
-		return errors.New("missing simulator credential configuration")
-	}
 	eventAt, err := time.Parse(time.RFC3339Nano, *eventTime)
 	if err != nil || *seq < 1 || flags.NArg() != 0 {
 		return errors.New("expected -seq with a positive number and -event-at with RFC3339 time")
 	}
-	return send(ctx, config.Client, token, message(*source, *seq, eventAt), out)
+	token, identity, err := signalCredential(*source, config)
+	if err != nil {
+		return err
+	}
+	return send(ctx, config.Client, token, message(identity, *seq, eventAt), out)
 }

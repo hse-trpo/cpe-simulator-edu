@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -27,6 +28,9 @@ func main() {
 func run(ctx context.Context, args []string) error {
 	signalsConfig := signals.Config{
 		AlphaToken: os.Getenv("NMS_ALPHA_DEVICE_TOKEN"), BetaToken: os.Getenv("NMS_BETA_DEVICE_TOKEN"),
+		OpenCredential: func() (io.ReadCloser, error) {
+			return os.Open(os.Getenv("NMS_SIM_SIGNAL_CREDENTIAL_FILE"))
+		},
 		Client: &http.Client{Timeout: 6 * time.Second, Transport: &http.Transport{},
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }},
 	}
