@@ -181,7 +181,8 @@ func (c Catalog) ApplyWAN(id, scenario string, intent WANIntent, state WANState,
 		} else {
 			// A priority or label edit leaves a current lease schedule intact.
 			previous := rows[index]
-			if previous.Interface == config.Interface && previous.Mode == config.Mode && previous.Enabled && config.Enabled {
+			if previous.Interface == config.Interface && previous.Mode == config.Mode && previous.Enabled && config.Enabled &&
+				previous.Address == config.Address && previous.Gateway == config.Gateway {
 				entry.ConfiguredAt = previous.ConfiguredAt
 			}
 			rows[index] = entry

@@ -30,6 +30,7 @@ type document struct {
 	LAN          map[string]cpe.LANState     `json:"lan,omitempty"`
 	DNS          map[string]cpe.DNSState     `json:"dns,omitempty"`
 	Routes       map[string]cpe.RouteState   `json:"routes,omitempty"`
+	BGP          map[string]cpe.BGPState     `json:"bgp,omitempty"`
 }
 
 // Store owns the actuator projection and its durable dispatch receipts.
@@ -52,6 +53,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	store.data.LAN = make(map[string]cpe.LANState)
 	store.data.DNS = make(map[string]cpe.DNSState)
 	store.data.Routes = make(map[string]cpe.RouteState)
+	store.data.BGP = make(map[string]cpe.BGPState)
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		store.data.State = make(map[string]cpe.State)
@@ -71,7 +73,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	if store.data.Logs == nil {
 		store.data.Logs = make(map[string][]LogEntry)
 	}
-	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil || store.data.DNS == nil || store.data.Routes == nil {
+	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil || store.data.DNS == nil || store.data.Routes == nil || store.data.BGP == nil {
 		return nil, errors.New("invalid simulator network state")
 	}
 	// A previous process may have exited after rename and before directory sync.
@@ -139,6 +141,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	var lanChange cpe.LANIntent
 	var dnsChange cpe.DNSIntent
 	var routeChange cpe.RouteIntent
+	var bgpChange cpe.BGPIntent
 	if configuration {
 		var valid bool
 		switch c.Kind {
@@ -152,6 +155,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			dnsChange, valid = protocol.DecodeDNSIntent(c.Payload)
 		case cpe.RouteChangeKind:
 			routeChange, valid = protocol.DecodeRouteIntent(c.Payload)
+		case cpe.BGPChangeKind:
+			bgpChange, valid = protocol.DecodeBGPIntent(c.Payload)
 		default:
 			bridgeChange, valid = protocol.DecodeBridgeIntent(c.Kind, c.Payload)
 		}
@@ -194,6 +199,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	oldLAN, hadLAN := s.data.LAN[c.DeviceID]
 	oldDNS, hadDNS := s.data.DNS[c.DeviceID]
 	oldRoute, hadRoute := s.data.Routes[c.DeviceID]
+	oldBGP, hadBGP := s.data.BGP[c.DeviceID]
 	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
 		Outcome: "refused"}
 	switch {
@@ -237,6 +243,14 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			reply.Result.Route = &protocol.RouteReceipt{Intent: routeChange, Revision: next.Revision}
 			s.data.Routes[c.DeviceID] = next
 		}
+	case configuration && c.Kind == cpe.BGPChangeKind:
+		next, code := s.catalog.ApplyBGP(c.DeviceID, c.Scenario, bgpChange, oldBGP, time.Now().UTC())
+		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
+		if code == "applied" {
+			reply.Outcome = "succeeded"
+			reply.Result.BGP = &protocol.BGPReceipt{Intent: bgpChange, Revision: next.Revision}
+			s.data.BGP[c.DeviceID] = next
+		}
 	case configuration:
 		next, code := s.catalog.ApplyBridge(c.DeviceID, c.Kind, c.Scenario, bridgeChange, oldVLAN)
 		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
@@ -279,6 +293,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 				restoreEntry(s.data.DNS, c.DeviceID, oldDNS, hadDNS)
 			case cpe.RouteChangeKind:
 				restoreEntry(s.data.Routes, c.DeviceID, oldRoute, hadRoute)
+			case cpe.BGPChangeKind:
+				restoreEntry(s.data.BGP, c.DeviceID, oldBGP, hadBGP)
 			default:
 				restoreEntry(s.data.VLAN, c.DeviceID, oldVLAN, hadVLAN)
 			}
@@ -440,5 +456,16 @@ func (s *Store) Routes(id string) (snapshot cpe.RouteSnapshot, supported, ready 
 		return cpe.RouteSnapshot{}, false, false
 	}
 	snapshot, supported = s.catalog.Routes(id, s.data.Routes[id], s.data.WAN[id], s.data.LAN[id], time.Now().UTC())
+	return snapshot, supported, true
+}
+
+// RoutesWithBGP reads the common current table and peer from one durable journal observation.
+func (s *Store) RoutesWithBGP(id string) (snapshot cpe.BGPRoutingSnapshot, supported, ready bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.confirmDirectory(); err != nil {
+		return cpe.BGPRoutingSnapshot{}, false, false
+	}
+	snapshot, supported = s.catalog.RoutesWithBGP(id, s.data.Routes[id], s.data.WAN[id], s.data.LAN[id], s.data.BGP[id], time.Now().UTC())
 	return snapshot, supported, true
 }
