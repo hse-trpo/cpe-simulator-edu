@@ -36,6 +36,7 @@ type Result struct {
 	DNS       *DNSReceipt       `json:"dns,omitempty"`
 	Route     *RouteReceipt     `json:"route,omitempty"`
 	BGP       *BGPReceipt       `json:"bgp,omitempty"`
+	WiFi      *WiFiReceipt      `json:"wifi,omitempty"`
 }
 
 // InterfaceReceipt records the applied intent against the observed revision.
@@ -56,6 +57,11 @@ type Reply struct {
 
 // Clone returns a reply that can be modified without changing stored state.
 func (r Reply) Clone() Reply {
+	if r.Result.WiFi != nil {
+		result := *r.Result.WiFi
+		result.Intent = result.Intent.Clone()
+		r.Result.WiFi = &result
+	}
 	if r.Result.BGP != nil {
 		result := *r.Result.BGP
 		result.Intent = result.Intent.Clone()

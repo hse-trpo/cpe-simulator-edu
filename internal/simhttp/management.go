@@ -70,7 +70,7 @@ func decodeManagement(body io.Reader, version string) (protocol.Request, bool) {
 func validManagementKind(version, kind string) bool {
 	if version == protocol.ConfigVersion {
 		switch kind {
-		case cpe.VLANChangeKind, cpe.BridgeChangeKind, cpe.BridgePortChangeKind, cpe.WANChangeKind, cpe.LANChangeKind, cpe.DNSChangeKind, cpe.RouteChangeKind, cpe.BGPChangeKind:
+		case cpe.VLANChangeKind, cpe.BridgeChangeKind, cpe.BridgePortChangeKind, cpe.WANChangeKind, cpe.LANChangeKind, cpe.DNSChangeKind, cpe.RouteChangeKind, cpe.BGPChangeKind, cpe.WiFiChangeKind:
 			return true
 		}
 		return false
