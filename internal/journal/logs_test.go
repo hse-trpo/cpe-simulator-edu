@@ -44,6 +44,11 @@ func TestRecentLogsBoundsRowsAndReturnsDetachedNewestFirstCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	const device = "10000000-0000-4000-8000-000000000001"
+	const unbound = "10000000-0000-4000-8000-000000999999"
+	store.recordLog(unbound, "device.reboot", "refused")
+	if _, recorded := store.data.Logs[unbound]; recorded {
+		t.Fatal("a refusal for an unbound device created a synthetic log")
+	}
 	store.recordLog(device, "config.ntp", "succeeded")
 	for range logCapacity {
 		store.recordLog(device, "firmware.install", "refused")
