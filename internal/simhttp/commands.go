@@ -23,11 +23,14 @@ func NewHandler(token string, store *journal.Store) http.Handler {
 	mux.HandleFunc("GET /capabilities/v1/{id}", readCapabilities(token, store.Catalog()))
 	mux.HandleFunc("GET /logs/v1/{id}", readLogs(store, token))
 	mux.HandleFunc("GET /interfaces/v1/{id}", readInterfaces(store, token))
+	mux.HandleFunc("GET /vlan/v1/{id}", readVLAN(store, token))
 	mux.HandleFunc("POST /commands/v1", commandHandler(token, store.Catalog()))
 	mux.HandleFunc("POST /commands/v2", manage(store, token, protocol.Version))
 	mux.HandleFunc("GET /commands/v2/results/{id}", lookup(store, token, protocol.Version))
 	mux.HandleFunc("POST /commands/v3", manage(store, token, protocol.InterfaceVersion))
 	mux.HandleFunc("GET /commands/v3/results/{id}", lookup(store, token, protocol.InterfaceVersion))
+	mux.HandleFunc("POST /commands/v4", manage(store, token, protocol.ConfigVersion))
+	mux.HandleFunc("GET /commands/v4/results/{id}", lookup(store, token, protocol.ConfigVersion))
 	return mux
 }
 

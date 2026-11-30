@@ -24,6 +24,7 @@ type document struct {
 	State        map[string]cpe.State        `json:"state"`
 	Journal      map[string]recordedDispatch `json:"journal"`
 	InterfaceMTU map[string]cpe.InterfaceMTU `json:"interfaceMtu,omitempty"`
+	VLAN         map[string]cpe.VLANState    `json:"vlan,omitempty"`
 }
 
 // Store owns the actuator projection and its durable dispatch receipts.
@@ -41,6 +42,7 @@ type Store struct {
 func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	store := &Store{path: path, catalog: catalog, syncDirectory: syncCommandDirectory}
 	store.data.InterfaceMTU = make(map[string]cpe.InterfaceMTU)
+	store.data.VLAN = make(map[string]cpe.VLANState)
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		store.data.State = make(map[string]cpe.State)
@@ -60,8 +62,8 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	if store.data.Logs == nil {
 		store.data.Logs = make(map[string][]LogEntry)
 	}
-	if store.data.InterfaceMTU == nil {
-		return nil, errors.New("invalid simulator interface state")
+	if store.data.InterfaceMTU == nil || store.data.VLAN == nil {
+		return nil, errors.New("invalid simulator network state")
 	}
 	// A previous process may have exited after rename and before directory sync.
 	store.pendingDirectory = true
@@ -121,6 +123,15 @@ func syncCommandDirectory(path string) error {
 // Confirmed replies are detached snapshots, and failed sync withholds confirmation.
 func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	isInterface := c.Version == protocol.InterfaceVersion
+	isVLAN := c.Version == protocol.ConfigVersion
+	var vlanChange cpe.VLANIntent
+	if isVLAN {
+		var valid bool
+		vlanChange, valid = protocol.DecodeVLANIntent(c.Payload)
+		if !valid || c.Kind != cpe.VLANChangeKind {
+			return protocol.Reply{}, InvalidRequest
+		}
+	}
 	var interfaceChange cpe.InterfaceMTUChange
 	if isInterface {
 		var valid bool
@@ -151,9 +162,19 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	}
 	old, known := s.data.State[c.DeviceID]
 	oldMTU, hadMTU := s.data.InterfaceMTU[c.DeviceID]
+	oldVLAN, hadVLAN := s.data.VLAN[c.DeviceID]
 	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
 		Outcome: "refused"}
-	if isInterface {
+	switch {
+	case isVLAN:
+		next, code := s.catalog.ApplyVLAN(c.DeviceID, c.Scenario, vlanChange, oldVLAN)
+		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
+		if code == "applied" {
+			reply.Outcome = "succeeded"
+			reply.Result.VLAN = &protocol.VLANReceipt{Intent: vlanChange, Revision: next.Revision}
+			s.data.VLAN[c.DeviceID] = next
+		}
+	case isInterface:
 		next, code := s.catalog.ApplyInterfaceMTU(c.DeviceID, c.Scenario, interfaceChange, oldMTU)
 		reply.Version, reply.Kind, reply.Result.Code = protocol.InterfaceVersion, c.Kind, code
 		if code == "applied" {
@@ -161,7 +182,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			reply.Result.Interface = &protocol.InterfaceReceipt{InterfaceMTUChange: interfaceChange, Revision: next.Revision}
 			s.data.InterfaceMTU[c.DeviceID] = next
 		}
-	} else {
+	default:
 		next, code := s.catalog.Apply(protocol.Normalize(c), old)
 		reply.Result.Code = code
 		if code == "applied" {
@@ -177,6 +198,13 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			return protocol.Reply{}, Unavailable
 		}
 		delete(s.data.Journal, c.DispatchID)
+		if isVLAN && reply.Outcome == "succeeded" {
+			if hadVLAN {
+				s.data.VLAN[c.DeviceID] = oldVLAN
+			} else {
+				delete(s.data.VLAN, c.DeviceID)
+			}
+		}
 		if oldLogs == nil {
 			delete(s.data.Logs, c.DeviceID)
 		} else {
@@ -240,4 +268,15 @@ func (s *Store) Lookup(id string) (protocol.Reply, Status) {
 		return protocol.Reply{}, NoReply
 	}
 	return entry.Reply.Clone(), Confirmed
+}
+
+// VLAN returns a detached configuration only after the journal is durable.
+func (s *Store) VLAN(id string) (snapshot cpe.VLANSnapshot, supported, ready bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.confirmDirectory(); err != nil {
+		return cpe.VLANSnapshot{}, false, false
+	}
+	snapshot, supported = s.catalog.VLAN(id, s.data.VLAN[id])
+	return snapshot, supported, true
 }

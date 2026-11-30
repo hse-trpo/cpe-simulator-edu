@@ -57,8 +57,8 @@ func manage(s *journal.Store, token, version string) http.HandlerFunc {
 }
 
 func decodeManagement(body io.Reader, version string) (protocol.Request, bool) {
-	if version == protocol.InterfaceVersion {
-		return protocol.DecodeInterfaceCommand(body)
+	if version == protocol.InterfaceVersion || version == protocol.ConfigVersion {
+		return protocol.DecodeStrictCommand(body)
 	}
 	var command protocol.Request
 	decoder := json.NewDecoder(body)
@@ -68,6 +68,9 @@ func decodeManagement(body io.Reader, version string) (protocol.Request, bool) {
 }
 
 func validManagementKind(version, kind string) bool {
+	if version == protocol.ConfigVersion {
+		return kind == cpe.VLANChangeKind
+	}
 	if version == protocol.InterfaceVersion {
 		return kind == cpe.InterfaceMTUKind
 	}

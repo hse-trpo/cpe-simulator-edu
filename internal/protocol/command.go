@@ -3,8 +3,9 @@ package protocol
 import (
 	"encoding/base64"
 	"encoding/json"
-	"nms.local/simulator/internal/cpe"
 	"slices"
+
+	"nms.local/simulator/internal/cpe"
 )
 
 // Version identifies the management command and receipt wire protocol.
@@ -28,6 +29,7 @@ type Result struct {
 	Code      string            `json:"code"`
 	State     *cpe.State        `json:"state,omitempty"`
 	Interface *InterfaceReceipt `json:"interface,omitempty"`
+	VLAN      *VLANReceipt      `json:"vlan,omitempty"`
 }
 
 // InterfaceReceipt records the applied intent against the observed revision.
@@ -48,6 +50,11 @@ type Reply struct {
 
 // Clone returns a reply that can be modified without changing stored state.
 func (r Reply) Clone() Reply {
+	if r.Result.VLAN != nil {
+		result := *r.Result.VLAN
+		result.Intent = result.Intent.Clone()
+		r.Result.VLAN = &result
+	}
 	if r.Result.Interface != nil {
 		result := *r.Result.Interface
 		r.Result.Interface = &result

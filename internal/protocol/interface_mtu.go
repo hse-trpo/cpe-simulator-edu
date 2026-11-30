@@ -12,20 +12,20 @@ import (
 func DecodeInterfaceMTU(raw json.RawMessage) (cpe.InterfaceMTUChange, bool) {
 	var intent cpe.InterfaceMTUChange
 	fields := map[string]any{"interfaceId": &intent.InterfaceID, "expectedRevision": &intent.ExpectedRevision, "mtu": &intent.MTU}
-	valid := decodeV3Object(bytes.NewReader(raw), fields)
+	valid := decodeStrictObject(bytes.NewReader(raw), fields)
 	return intent, valid && intent.InterfaceID != "" && intent.ExpectedRevision >= 1 && intent.MTU > 0
 }
 
-// DecodeInterfaceCommand verifies the required v3 envelope fields.
-func DecodeInterfaceCommand(raw io.Reader) (Request, bool) {
+// DecodeStrictCommand verifies the required v3 and v4 envelope fields.
+func DecodeStrictCommand(raw io.Reader) (Request, bool) {
 	var request Request
 	fields := map[string]any{"version": &request.Version, "dispatchId": &request.DispatchID, "deviceId": &request.DeviceID,
 		"kind": &request.Kind, "scenario": &request.Scenario, "payload": &request.Payload}
-	valid := decodeV3Object(raw, fields)
+	valid := decodeStrictObject(raw, fields)
 	return request, valid
 }
 
-func decodeV3Object(raw io.Reader, fields map[string]any) bool {
+func decodeStrictObject(raw io.Reader, fields map[string]any) bool {
 	decoder := json.NewDecoder(raw)
 	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
 		return false

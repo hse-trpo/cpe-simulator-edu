@@ -57,10 +57,20 @@ type Interface struct {
 
 // Interfaces exposes the isolated data interface on devices with the ethernet variant.
 func (c Catalog) Interfaces(id string, state InterfaceMTU) []Interface {
-	if c.variant(id) != ethernet {
+	mode := c.variant(id)
+	if mode != ethernet && mode != switching {
 		return []Interface{}
 	}
+	if mode == switching {
+		// The switching fixture does not admit v3 port mutations.
+		state = InterfaceMTU{}
+	}
 	state = initialInterfaceMTU(state)
-	return []Interface{{ID: "lan1", Kind: "ethernet", Revision: state.Revision, MTU: state.MTU, Link: "up",
+	ports := []Interface{{ID: "lan1", Kind: "ethernet", Revision: state.Revision, MTU: state.MTU, Link: "up",
 		SpeedMbps: 1000, Addresses: []string{"192.0.2.1/24"}}}
+	if mode == switching {
+		ports = append(ports, Interface{ID: "lan2", Kind: "ethernet", Revision: 1, MTU: 1500, Link: "up",
+			SpeedMbps: 1000, Addresses: []string{}})
+	}
+	return ports
 }
