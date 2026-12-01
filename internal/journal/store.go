@@ -36,6 +36,7 @@ type document struct {
 	Firewall      map[string]cpe.FirewallState      `json:"firewall,omitempty"`
 	NAT           map[string]cpe.NATState           `json:"nat,omitempty"`
 	DMZ           map[string]cpe.DMZState           `json:"dmz,omitempty"`
+	VPN           map[string]cpe.VPNState           `json:"vpn,omitempty"`
 	QoS           map[string]cpe.QoSState           `json:"qos,omitempty"`
 	ServiceAccess map[string]cpe.ServiceAccessState `json:"serviceAccess,omitempty"`
 }
@@ -66,6 +67,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	store.data.Firewall = make(map[string]cpe.FirewallState)
 	store.data.NAT = make(map[string]cpe.NATState)
 	store.data.DMZ = make(map[string]cpe.DMZState)
+	store.data.VPN = make(map[string]cpe.VPNState)
 	store.data.QoS = make(map[string]cpe.QoSState)
 	store.data.ServiceAccess = make(map[string]cpe.ServiceAccessState)
 	raw, err := os.ReadFile(path)
@@ -87,7 +89,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	if store.data.Logs == nil {
 		store.data.Logs = make(map[string][]LogEntry)
 	}
-	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil || store.data.DNS == nil || store.data.Routes == nil || store.data.BGP == nil || store.data.WiFi == nil || store.data.Mobile == nil || store.data.Firewall == nil || store.data.NAT == nil || store.data.DMZ == nil || store.data.ServiceAccess == nil || store.data.QoS == nil {
+	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil || store.data.DNS == nil || store.data.Routes == nil || store.data.BGP == nil || store.data.WiFi == nil || store.data.Mobile == nil || store.data.Firewall == nil || store.data.NAT == nil || store.data.DMZ == nil || store.data.ServiceAccess == nil || store.data.QoS == nil || store.data.VPN == nil {
 		return nil, errors.New("invalid simulator network state")
 	}
 	for _, profile := range store.data.Mobile {
@@ -108,6 +110,11 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	for _, profile := range store.data.DMZ {
 		if !profile.Valid() {
 			return nil, errors.New("invalid simulator DMZ configuration")
+		}
+	}
+	for _, profile := range store.data.VPN {
+		if !profile.Valid() {
+			return nil, errors.New("invalid simulator VPN configuration")
 		}
 	}
 	for _, profile := range store.data.QoS {
@@ -191,6 +198,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	var firewallChange cpe.FirewallIntent
 	var natChange cpe.NATIntent
 	var dmzChange cpe.DMZIntent
+	var vpnChange cpe.VPNIntent
 	var qosChange cpe.QoSIntent
 	var serviceChange cpe.ServiceAccessIntent
 	if configuration {
@@ -218,6 +226,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			natChange, valid = protocol.DecodeNATIntent(c.Payload)
 		case cpe.DMZChangeKind:
 			dmzChange, valid = protocol.DecodeDMZIntent(c.Payload)
+		case cpe.VPNChangeKind:
+			vpnChange, valid = protocol.DecodeVPNIntent(c.Payload)
 		case cpe.QoSChangeKind:
 			qosChange, valid = protocol.DecodeQoSIntent(c.Payload)
 		case cpe.ServiceAccessChangeKind:
@@ -270,6 +280,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	oldFirewall, hadFirewall := s.data.Firewall[c.DeviceID]
 	oldNAT, hadNAT := s.data.NAT[c.DeviceID]
 	oldDMZ, hadDMZ := s.data.DMZ[c.DeviceID]
+	oldVPN, hadVPN := s.data.VPN[c.DeviceID]
 	oldQoS, hadQoS := s.data.QoS[c.DeviceID]
 	oldService, hadService := s.data.ServiceAccess[c.DeviceID]
 	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
@@ -338,6 +349,14 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			reply.Outcome = "succeeded"
 			reply.Result.Mobile = &protocol.MobileReceipt{Intent: mobileChange, Revision: next.Revision}
 			s.data.Mobile[c.DeviceID] = next
+		}
+	case configuration && c.Kind == cpe.VPNChangeKind:
+		next, code := s.catalog.ApplyVPN(c.DeviceID, c.Scenario, vpnChange, oldVPN, time.Now())
+		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
+		if code == "applied" {
+			reply.Outcome = "succeeded"
+			reply.Result.VPN = &protocol.VPNReceipt{Intent: vpnChange, Revision: next.Revision}
+			s.data.VPN[c.DeviceID] = next
 		}
 	case configuration && c.Kind == cpe.QoSChangeKind:
 		next, id, code := s.catalog.ApplyQoS(c.DeviceID, c.Scenario, qosChange, oldQoS, time.Now())
@@ -433,6 +452,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 				restoreEntry(s.data.NAT, c.DeviceID, oldNAT, hadNAT)
 			case cpe.DMZChangeKind:
 				restoreEntry(s.data.DMZ, c.DeviceID, oldDMZ, hadDMZ)
+			case cpe.VPNChangeKind:
+				restoreEntry(s.data.VPN, c.DeviceID, oldVPN, hadVPN)
 			case cpe.QoSChangeKind:
 				restoreEntry(s.data.QoS, c.DeviceID, oldQoS, hadQoS)
 			case cpe.ServiceAccessChangeKind:
