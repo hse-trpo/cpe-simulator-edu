@@ -41,6 +41,8 @@ type document struct {
 	VPN              map[string]cpe.VPNState           `json:"vpn,omitempty"`
 	QoS              map[string]cpe.QoSState           `json:"qos,omitempty"`
 	ServiceAccess    map[string]cpe.ServiceAccessState `json:"serviceAccess,omitempty"`
+	SNMPAgents       map[string]cpe.SNMPAgent          `json:"snmpAgents,omitempty"`
+	SNMPPolls        map[string]cpe.SNMPPoll           `json:"snmpPolls,omitempty"`
 }
 
 // Store owns the actuator projection and its durable dispatch receipts.
@@ -51,13 +53,14 @@ type Store struct {
 	pendingDirectory bool
 	syncDirectory    func(string) error
 	captureClock     func() time.Time
+	snmpClock        func() time.Time
 	data             document
 }
 
 // Open loads the existing receipt format and confirms its directory before use.
 // An incomplete document fails closed, preserving its bytes for diagnosis.
 func Open(path string, catalog cpe.Catalog) (*Store, error) {
-	store := &Store{path: path, catalog: catalog, syncDirectory: syncCommandDirectory, captureClock: time.Now}
+	store := &Store{path: path, catalog: catalog, syncDirectory: syncCommandDirectory, captureClock: time.Now, snmpClock: time.Now}
 	store.data.CaptureArtifacts = make(map[string]*cpe.CaptureReceipt)
 	store.data.InterfaceMTU = make(map[string]cpe.InterfaceMTU)
 	store.data.VLAN = make(map[string]cpe.VLANState)
@@ -74,6 +77,8 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	store.data.VPN = make(map[string]cpe.VPNState)
 	store.data.QoS = make(map[string]cpe.QoSState)
 	store.data.ServiceAccess = make(map[string]cpe.ServiceAccessState)
+	store.data.SNMPAgents = make(map[string]cpe.SNMPAgent)
+	store.data.SNMPPolls = make(map[string]cpe.SNMPPoll)
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		store.data.State = make(map[string]cpe.State)
@@ -125,6 +130,9 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 		if !profile.Valid() {
 			return nil, errors.New("invalid simulator QoS configuration")
 		}
+	}
+	if err = validateSNMP(store.data.SNMPAgents, store.data.SNMPPolls); err != nil {
+		return nil, err
 	}
 	for _, profile := range store.data.ServiceAccess {
 		if !profile.Valid() {
@@ -203,6 +211,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	var trace cpe.TraceIntent
 	var performance cpe.PerformanceIntent
 	var capture cpe.CaptureIntent
+	var snmpPoll cpe.SNMPPollIntent
 	if isDiagnostic {
 		var valid bool
 		switch c.Kind {
@@ -212,6 +221,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			performance, valid = protocol.DecodePerformanceIntent(c.Payload)
 		case cpe.CaptureKind:
 			capture, valid = protocol.DecodeCaptureIntent(c.Payload)
+		case cpe.SNMPPollKind:
+			snmpPoll, valid = protocol.DecodeSNMPPollIntent(c.Payload)
 		}
 		if !valid {
 			return protocol.Reply{}, InvalidRequest
@@ -232,6 +243,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	var vpnChange cpe.VPNIntent
 	var qosChange cpe.QoSIntent
 	var serviceChange cpe.ServiceAccessIntent
+	var snmpChange cpe.SNMPIntent
 	if configuration {
 		var valid bool
 		switch c.Kind {
@@ -263,6 +275,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			qosChange, valid = protocol.DecodeQoSIntent(c.Payload)
 		case cpe.ServiceAccessChangeKind:
 			serviceChange, valid = protocol.DecodeServiceAccessIntent(c.Payload)
+		case cpe.SNMPChangeKind:
+			snmpChange, valid = protocol.DecodeSNMPIntent(c.Payload)
 		default:
 			bridgeChange, valid = protocol.DecodeBridgeIntent(c.Kind, c.Payload)
 		}
@@ -314,6 +328,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	oldVPN, hadVPN := s.data.VPN[c.DeviceID]
 	oldQoS, hadQoS := s.data.QoS[c.DeviceID]
 	oldService, hadService := s.data.ServiceAccess[c.DeviceID]
+	oldSNMP, hadSNMP := s.data.SNMPAgents[c.DeviceID]
+	oldPoll, hadPoll := s.data.SNMPPolls[c.DeviceID]
 	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
 		Outcome: "refused"}
 	var captureBefore map[string]*cpe.CaptureReceipt
@@ -329,6 +345,13 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 		reply.Version, reply.Kind, reply.Result.Code = protocol.DiagnosticVersion, c.Kind, code
 		if receipt != nil {
 			reply.Outcome, reply.Result.Performance = "succeeded", receipt
+		}
+	case isDiagnostic && c.Kind == cpe.SNMPPollKind:
+		poll, code := s.catalog.PollSNMP(c.DeviceID, c.Scenario, snmpPoll, oldSNMP, oldPoll, s.snmpClock())
+		reply.Version, reply.Kind, reply.Result.Code = protocol.DiagnosticVersion, c.Kind, code
+		if poll != nil {
+			reply.Outcome, reply.Result.SNMPPoll = "succeeded", poll
+			s.data.SNMPPolls[c.DeviceID] = poll.Clone()
 		}
 	case isDiagnostic && c.Kind == cpe.CaptureKind:
 		now := s.captureClock().UTC()
@@ -424,6 +447,15 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			reply.Result.QoS = &protocol.QoSReceipt{Intent: qosChange, ClassID: id, Revision: next.Revision}
 			s.data.QoS[c.DeviceID] = next
 		}
+	case configuration && c.Kind == cpe.SNMPChangeKind:
+		next, code := s.catalog.ApplySNMP(c.DeviceID, c.Scenario, snmpChange, oldSNMP)
+		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
+		if code == "applied" {
+			reply.Outcome = "succeeded"
+			reply.Result.SNMP = &protocol.SNMPReceipt{Intent: snmpChange, Revision: next.Revision}
+			s.data.SNMPAgents[c.DeviceID] = next
+			delete(s.data.SNMPPolls, c.DeviceID)
+		}
 	case configuration && c.Kind == cpe.ServiceAccessChangeKind:
 		next, code := s.catalog.ApplyServiceAccess(c.DeviceID, c.Scenario, serviceChange, oldService)
 		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
@@ -491,6 +523,9 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 		if captureBefore != nil {
 			s.data.CaptureArtifacts = captureBefore
 		}
+		if c.Kind == cpe.SNMPPollKind || c.Kind == cpe.SNMPChangeKind {
+			restoreEntry(s.data.SNMPPolls, c.DeviceID, oldPoll, hadPoll)
+		}
 		if configuration && reply.Outcome == "succeeded" {
 			switch c.Kind {
 			case cpe.WANChangeKind:
@@ -517,6 +552,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 				restoreEntry(s.data.VPN, c.DeviceID, oldVPN, hadVPN)
 			case cpe.QoSChangeKind:
 				restoreEntry(s.data.QoS, c.DeviceID, oldQoS, hadQoS)
+			case cpe.SNMPChangeKind:
+				restoreEntry(s.data.SNMPAgents, c.DeviceID, oldSNMP, hadSNMP)
 			case cpe.ServiceAccessChangeKind:
 				restoreEntry(s.data.ServiceAccess, c.DeviceID, oldService, hadService)
 			default:

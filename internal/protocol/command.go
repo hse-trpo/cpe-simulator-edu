@@ -30,6 +30,8 @@ type Result struct {
 	Trace         *cpe.TraceReceipt       `json:"trace,omitempty"`
 	Performance   *cpe.PerformanceReceipt `json:"performance,omitempty"`
 	Capture       *cpe.CaptureReceipt     `json:"capture,omitempty"`
+	SNMP          *SNMPReceipt            `json:"snmp,omitempty"`
+	SNMPPoll      *cpe.SNMPPoll           `json:"snmpPoll,omitempty"`
 	State         *cpe.State              `json:"state,omitempty"`
 	Interface     *InterfaceReceipt       `json:"interface,omitempty"`
 	VLAN          *VLANReceipt            `json:"vlan,omitempty"`
@@ -74,6 +76,14 @@ func (r Reply) Clone() Reply {
 	if r.Result.Performance != nil {
 		performance := r.Result.Performance.Clone()
 		r.Result.Performance = &performance
+	}
+	if r.Result.SNMP != nil {
+		settings := *r.Result.SNMP
+		r.Result.SNMP = &settings
+	}
+	if r.Result.SNMPPoll != nil {
+		poll := r.Result.SNMPPoll.Clone()
+		r.Result.SNMPPoll = &poll
 	}
 	if r.Result.Capture != nil {
 		capture := r.Result.Capture.Clone()
