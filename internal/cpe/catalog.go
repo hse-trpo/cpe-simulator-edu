@@ -80,6 +80,7 @@ func (c Catalog) CommandProfile(id string) (string, []string) {
 		return "", []string{}
 	}
 	commands := []string{"diagnostic.ping", "config.ntp", "device.reboot", "firmware.install"}
+	commands = append(commands, TracerouteKind)
 	switch mode {
 	case ethernet:
 		commands = append(commands, InterfaceMTUKind)

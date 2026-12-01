@@ -62,7 +62,7 @@ func TestCapabilitiesUseAProtectedReadForTheRequestedDevice(t *testing.T) {
 			t.Fatalf("uncorrelated capability: %+v", reply)
 		}
 		if test.bound {
-			want := []string{"diagnostic.ping", "config.ntp", "device.reboot", "firmware.install"}
+			want := []string{"diagnostic.ping", "config.ntp", "device.reboot", "firmware.install", cpe.TracerouteKind}
 			if test.id == alpha {
 				want = append(want, "config.interface_mtu")
 			}

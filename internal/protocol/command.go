@@ -27,6 +27,7 @@ type Request struct {
 // Result describes the simulator outcome and optional confirmed device state.
 type Result struct {
 	Code          string                `json:"code"`
+	Trace         *cpe.TraceReceipt     `json:"trace,omitempty"`
 	State         *cpe.State            `json:"state,omitempty"`
 	Interface     *InterfaceReceipt     `json:"interface,omitempty"`
 	VLAN          *VLANReceipt          `json:"vlan,omitempty"`
@@ -64,6 +65,10 @@ type Reply struct {
 
 // Clone returns a reply that can be modified without changing stored state.
 func (r Reply) Clone() Reply {
+	if r.Result.Trace != nil {
+		trace := r.Result.Trace.Clone()
+		r.Result.Trace = &trace
+	}
 	if r.Result.VPN != nil {
 		result := *r.Result.VPN
 		result.Intent = result.Intent.Clone()

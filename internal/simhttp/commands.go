@@ -53,6 +53,8 @@ func NewHandler(token string, store *journal.Store) http.Handler {
 	mux.HandleFunc("GET /commands/v3/results/{id}", lookup(store, token, protocol.InterfaceVersion))
 	mux.HandleFunc("POST /commands/v4", manage(store, token, protocol.ConfigVersion))
 	mux.HandleFunc("GET /commands/v4/results/{id}", lookup(store, token, protocol.ConfigVersion))
+	mux.HandleFunc("POST /commands/diagnostic/v1", manage(store, token, protocol.DiagnosticVersion))
+	mux.HandleFunc("GET /commands/diagnostic/v1/results/{id}", lookup(store, token, protocol.DiagnosticVersion))
 	return mux
 }
 

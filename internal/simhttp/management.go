@@ -57,7 +57,7 @@ func manage(s *journal.Store, token, version string) http.HandlerFunc {
 }
 
 func decodeManagement(body io.Reader, version string) (protocol.Request, bool) {
-	if version == protocol.InterfaceVersion || version == protocol.ConfigVersion {
+	if version == protocol.InterfaceVersion || version == protocol.ConfigVersion || version == protocol.DiagnosticVersion {
 		return protocol.DecodeStrictCommand(body)
 	}
 	var command protocol.Request
@@ -68,6 +68,9 @@ func decodeManagement(body io.Reader, version string) (protocol.Request, bool) {
 }
 
 func validManagementKind(version, kind string) bool {
+	if version == protocol.DiagnosticVersion {
+		return kind == cpe.TracerouteKind
+	}
 	if version == protocol.ConfigVersion {
 		switch kind {
 		case cpe.VLANChangeKind, cpe.BridgeChangeKind, cpe.BridgePortChangeKind, cpe.WANChangeKind, cpe.LANChangeKind, cpe.DNSChangeKind, cpe.RouteChangeKind, cpe.BGPChangeKind, cpe.WiFiChangeKind, cpe.MobileChangeKind, cpe.FirewallChangeKind, cpe.NATChangeKind, cpe.DMZChangeKind, cpe.ServiceAccessChangeKind, cpe.QoSChangeKind, cpe.VPNChangeKind:
