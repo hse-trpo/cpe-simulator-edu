@@ -186,12 +186,18 @@ func syncCommandDirectory(path string) error {
 func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	isInterface := c.Version == protocol.InterfaceVersion
 	configuration := c.Version == protocol.ConfigVersion
-	isTrace := c.Version == protocol.DiagnosticVersion
+	isDiagnostic := c.Version == protocol.DiagnosticVersion
 	var trace cpe.TraceIntent
-	if isTrace {
+	var performance cpe.PerformanceIntent
+	if isDiagnostic {
 		var valid bool
-		trace, valid = protocol.DecodeTraceIntent(c.Payload)
-		if !valid || c.Kind != cpe.TracerouteKind {
+		switch c.Kind {
+		case cpe.TracerouteKind:
+			trace, valid = protocol.DecodeTraceIntent(c.Payload)
+		case cpe.PerformanceKind:
+			performance, valid = protocol.DecodePerformanceIntent(c.Payload)
+		}
+		if !valid {
 			return protocol.Reply{}, InvalidRequest
 		}
 	}
@@ -295,11 +301,17 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
 		Outcome: "refused"}
 	switch {
-	case isTrace:
+	case isDiagnostic && c.Kind == cpe.TracerouteKind:
 		receipt, code := s.catalog.Traceroute(c.DeviceID, c.Scenario, trace)
 		reply.Version, reply.Kind, reply.Result.Code = protocol.DiagnosticVersion, c.Kind, code
 		if receipt != nil {
 			reply.Outcome, reply.Result.Trace = "succeeded", receipt
+		}
+	case isDiagnostic && c.Kind == cpe.PerformanceKind:
+		receipt, code := s.catalog.MeasurePerformance(c.DeviceID, c.Scenario, performance, oldQoS, time.Now())
+		reply.Version, reply.Kind, reply.Result.Code = protocol.DiagnosticVersion, c.Kind, code
+		if receipt != nil {
+			reply.Outcome, reply.Result.Performance = "succeeded", receipt
 		}
 	case configuration && c.Kind == cpe.VLANChangeKind:
 		next, code := s.catalog.ApplyVLAN(c.DeviceID, c.Scenario, vlanChange, oldVLAN)

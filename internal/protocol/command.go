@@ -26,25 +26,26 @@ type Request struct {
 
 // Result describes the simulator outcome and optional confirmed device state.
 type Result struct {
-	Code          string                `json:"code"`
-	Trace         *cpe.TraceReceipt     `json:"trace,omitempty"`
-	State         *cpe.State            `json:"state,omitempty"`
-	Interface     *InterfaceReceipt     `json:"interface,omitempty"`
-	VLAN          *VLANReceipt          `json:"vlan,omitempty"`
-	Bridge        *BridgeReceipt        `json:"bridge,omitempty"`
-	WAN           *WANReceipt           `json:"wan,omitempty"`
-	LAN           *LANReceipt           `json:"lan,omitempty"`
-	DNS           *DNSReceipt           `json:"dns,omitempty"`
-	Route         *RouteReceipt         `json:"route,omitempty"`
-	BGP           *BGPReceipt           `json:"bgp,omitempty"`
-	WiFi          *WiFiReceipt          `json:"wifi,omitempty"`
-	Mobile        *MobileReceipt        `json:"mobile,omitempty"`
-	Firewall      *FirewallReceipt      `json:"firewall,omitempty"`
-	NAT           *NATReceipt           `json:"nat,omitempty"`
-	DMZ           *DMZReceipt           `json:"dmz,omitempty"`
-	VPN           *VPNReceipt           `json:"vpn,omitempty"`
-	QoS           *QoSReceipt           `json:"qos,omitempty"`
-	ServiceAccess *ServiceAccessReceipt `json:"serviceAccess,omitempty"`
+	Code          string                  `json:"code"`
+	Trace         *cpe.TraceReceipt       `json:"trace,omitempty"`
+	Performance   *cpe.PerformanceReceipt `json:"performance,omitempty"`
+	State         *cpe.State              `json:"state,omitempty"`
+	Interface     *InterfaceReceipt       `json:"interface,omitempty"`
+	VLAN          *VLANReceipt            `json:"vlan,omitempty"`
+	Bridge        *BridgeReceipt          `json:"bridge,omitempty"`
+	WAN           *WANReceipt             `json:"wan,omitempty"`
+	LAN           *LANReceipt             `json:"lan,omitempty"`
+	DNS           *DNSReceipt             `json:"dns,omitempty"`
+	Route         *RouteReceipt           `json:"route,omitempty"`
+	BGP           *BGPReceipt             `json:"bgp,omitempty"`
+	WiFi          *WiFiReceipt            `json:"wifi,omitempty"`
+	Mobile        *MobileReceipt          `json:"mobile,omitempty"`
+	Firewall      *FirewallReceipt        `json:"firewall,omitempty"`
+	NAT           *NATReceipt             `json:"nat,omitempty"`
+	DMZ           *DMZReceipt             `json:"dmz,omitempty"`
+	VPN           *VPNReceipt             `json:"vpn,omitempty"`
+	QoS           *QoSReceipt             `json:"qos,omitempty"`
+	ServiceAccess *ServiceAccessReceipt   `json:"serviceAccess,omitempty"`
 }
 
 // InterfaceReceipt records the applied intent against the observed revision.
@@ -68,6 +69,10 @@ func (r Reply) Clone() Reply {
 	if r.Result.Trace != nil {
 		trace := r.Result.Trace.Clone()
 		r.Result.Trace = &trace
+	}
+	if r.Result.Performance != nil {
+		performance := r.Result.Performance.Clone()
+		r.Result.Performance = &performance
 	}
 	if r.Result.VPN != nil {
 		result := *r.Result.VPN

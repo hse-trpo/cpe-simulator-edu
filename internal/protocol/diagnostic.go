@@ -19,3 +19,13 @@ func DecodeTraceIntent(raw json.RawMessage) (cpe.TraceIntent, bool) {
 	})
 	return intent, ok && intent.Valid()
 }
+
+// DecodePerformanceIntent accepts only the declared peer, egress and sample budgets.
+func DecodePerformanceIntent(raw json.RawMessage) (cpe.PerformanceIntent, bool) {
+	var intent cpe.PerformanceIntent
+	ok := decodeStrictObject(bytes.NewReader(raw), map[string]any{
+		"peerId": &intent.PeerID, "peer": &intent.Peer, "interface": &intent.Interface,
+		"durationMs": &intent.DurationMs, "rateMbps": &intent.RateMbps,
+	})
+	return intent, ok && intent.Valid()
+}

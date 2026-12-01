@@ -69,7 +69,7 @@ func decodeManagement(body io.Reader, version string) (protocol.Request, bool) {
 
 func validManagementKind(version, kind string) bool {
 	if version == protocol.DiagnosticVersion {
-		return kind == cpe.TracerouteKind
+		return kind == cpe.TracerouteKind || kind == cpe.PerformanceKind
 	}
 	if version == protocol.ConfigVersion {
 		switch kind {
