@@ -35,6 +35,7 @@ type document struct {
 	Mobile       map[string]cpe.MobileState   `json:"mobile,omitempty"`
 	Firewall     map[string]cpe.FirewallState `json:"firewall,omitempty"`
 	NAT          map[string]cpe.NATState      `json:"nat,omitempty"`
+	DMZ          map[string]cpe.DMZState      `json:"dmz,omitempty"`
 }
 
 // Store owns the actuator projection and its durable dispatch receipts.
@@ -62,6 +63,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	store.data.Mobile = make(map[string]cpe.MobileState)
 	store.data.Firewall = make(map[string]cpe.FirewallState)
 	store.data.NAT = make(map[string]cpe.NATState)
+	store.data.DMZ = make(map[string]cpe.DMZState)
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		store.data.State = make(map[string]cpe.State)
@@ -81,7 +83,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	if store.data.Logs == nil {
 		store.data.Logs = make(map[string][]LogEntry)
 	}
-	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil || store.data.DNS == nil || store.data.Routes == nil || store.data.BGP == nil || store.data.WiFi == nil || store.data.Mobile == nil || store.data.Firewall == nil || store.data.NAT == nil {
+	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil || store.data.DNS == nil || store.data.Routes == nil || store.data.BGP == nil || store.data.WiFi == nil || store.data.Mobile == nil || store.data.Firewall == nil || store.data.NAT == nil || store.data.DMZ == nil {
 		return nil, errors.New("invalid simulator network state")
 	}
 	for _, profile := range store.data.Mobile {
@@ -97,6 +99,11 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	for _, profile := range store.data.NAT {
 		if !profile.Valid() {
 			return nil, errors.New("invalid simulator NAT configuration")
+		}
+	}
+	for _, profile := range store.data.DMZ {
+		if !profile.Valid() {
+			return nil, errors.New("invalid simulator DMZ configuration")
 		}
 	}
 	// A previous process may have exited after rename and before directory sync.
@@ -169,6 +176,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	var mobileChange cpe.MobileIntent
 	var firewallChange cpe.FirewallIntent
 	var natChange cpe.NATIntent
+	var dmzChange cpe.DMZIntent
 	if configuration {
 		var valid bool
 		switch c.Kind {
@@ -192,6 +200,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			firewallChange, valid = protocol.DecodeFirewallIntent(c.Payload)
 		case cpe.NATChangeKind:
 			natChange, valid = protocol.DecodeNATIntent(c.Payload)
+		case cpe.DMZChangeKind:
+			dmzChange, valid = protocol.DecodeDMZIntent(c.Payload)
 		default:
 			bridgeChange, valid = protocol.DecodeBridgeIntent(c.Kind, c.Payload)
 		}
@@ -239,6 +249,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	oldMobile, hadMobile := s.data.Mobile[c.DeviceID]
 	oldFirewall, hadFirewall := s.data.Firewall[c.DeviceID]
 	oldNAT, hadNAT := s.data.NAT[c.DeviceID]
+	oldDMZ, hadDMZ := s.data.DMZ[c.DeviceID]
 	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
 		Outcome: "refused"}
 	switch {
@@ -305,6 +316,14 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			reply.Outcome = "succeeded"
 			reply.Result.Mobile = &protocol.MobileReceipt{Intent: mobileChange, Revision: next.Revision}
 			s.data.Mobile[c.DeviceID] = next
+		}
+	case configuration && c.Kind == cpe.DMZChangeKind:
+		next, id, code := s.catalog.ApplyDMZ(c.DeviceID, c.Scenario, dmzChange, oldDMZ)
+		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
+		if code == "applied" {
+			reply.Outcome = "succeeded"
+			reply.Result.DMZ = &protocol.DMZReceipt{Intent: dmzChange, NodeID: id, Revision: next.Revision}
+			s.data.DMZ[c.DeviceID] = next
 		}
 	case configuration && c.Kind == cpe.NATChangeKind:
 		next, id, code := s.catalog.ApplyNAT(c.DeviceID, c.Scenario, natChange, oldNAT)
@@ -374,6 +393,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 				restoreEntry(s.data.Firewall, c.DeviceID, oldFirewall, hadFirewall)
 			case cpe.NATChangeKind:
 				restoreEntry(s.data.NAT, c.DeviceID, oldNAT, hadNAT)
+			case cpe.DMZChangeKind:
+				restoreEntry(s.data.DMZ, c.DeviceID, oldDMZ, hadDMZ)
 			default:
 				restoreEntry(s.data.VLAN, c.DeviceID, oldVLAN, hadVLAN)
 			}

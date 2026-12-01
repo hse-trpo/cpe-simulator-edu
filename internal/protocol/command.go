@@ -40,6 +40,7 @@ type Result struct {
 	Mobile    *MobileReceipt    `json:"mobile,omitempty"`
 	Firewall  *FirewallReceipt  `json:"firewall,omitempty"`
 	NAT       *NATReceipt       `json:"nat,omitempty"`
+	DMZ       *DMZReceipt       `json:"dmz,omitempty"`
 }
 
 // InterfaceReceipt records the applied intent against the observed revision.
@@ -60,6 +61,11 @@ type Reply struct {
 
 // Clone returns a reply that can be modified without changing stored state.
 func (r Reply) Clone() Reply {
+	if r.Result.DMZ != nil {
+		result := *r.Result.DMZ
+		result.Intent = result.Intent.Clone()
+		r.Result.DMZ = &result
+	}
 	if r.Result.NAT != nil {
 		result := *r.Result.NAT
 		result.Intent = result.Intent.Clone()
