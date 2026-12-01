@@ -27,6 +27,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) == 1 && args[0] == "acs" {
+		return simhttp.ServeModelACS(ctx, os.Getenv("NMS_MODEL_ACS_TOKEN"), os.Getenv("NMS_MODEL_ACS_OUTCOME"))
+	}
 	signalsConfig := signals.Config{
 		AlphaToken: os.Getenv("NMS_ALPHA_DEVICE_TOKEN"), BetaToken: os.Getenv("NMS_BETA_DEVICE_TOKEN"),
 		OpenCredential: func() (io.ReadCloser, error) {
@@ -62,6 +65,20 @@ func run(ctx context.Context, args []string) error {
 	store, err := journal.Open("/var/lib/simulator/commands.json", catalog)
 	if err != nil {
 		return err
+	}
+	if modelToken := os.Getenv("NMS_MODEL_ACS_TOKEN"); modelToken != "" {
+		if len(modelToken) != 64 {
+			return errors.New("invalid model ACS credential")
+		}
+		if path := os.Getenv("NMS_SIM_TR069_CLOCK_FILE"); path != "" {
+			if err := store.UseTR069FixtureClock(path); err != nil {
+				return err
+			}
+		}
+		store.EnableTR069()
+		go simhttp.RunModelInform(ctx, store, modelToken, func(_ error) {
+			fmt.Fprintln(os.Stderr, "TR-069 journal update failed")
+		})
 	}
 	server := &http.Server{Addr: ":8081", Handler: simhttp.NewHandler(token, store),
 		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second,

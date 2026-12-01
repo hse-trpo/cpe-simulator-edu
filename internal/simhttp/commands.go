@@ -39,6 +39,8 @@ func NewHandler(token string, store *journal.Store) http.Handler {
 	mux.HandleFunc("GET /qos/v1/{id}", readConfiguration(store, token, "nms-device-qos/1", store.QoS))
 	mux.HandleFunc("GET /qos-observation/v1/{id}", readConfiguration(store, token, "nms-device-qos-observation/1", store.QoSObservation))
 	mux.HandleFunc("GET /service-access/v1/{id}", readConfiguration(store, token, "nms-device-service-access/1", store.ServiceAccess))
+	mux.HandleFunc("GET /tr069/v1/{id}", readConfiguration(store, token, "nms-device-tr069/1", store.TR069Profile))
+	mux.HandleFunc("GET /tr069-observation/v1/{id}", readConfiguration(store, token, "nms-device-tr069-observation/1", store.TR069Observation))
 	mux.HandleFunc("GET /snmp/v1/{id}", readConfiguration(store, token, "nms-device-snmp/1", store.SNMPProfile))
 	mux.HandleFunc("GET /snmp-observation/v1/{id}", readConfiguration(store, token, "nms-device-snmp-observation/1", store.SNMPObservation))
 	mux.HandleFunc("GET /service-access-observation/v1/{id}", readConfiguration(store, token, "nms-device-service-access-observation/1", store.ServiceAccessObservation))

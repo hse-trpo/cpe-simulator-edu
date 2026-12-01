@@ -89,7 +89,7 @@ func (c Catalog) CommandProfile(id string) (string, []string) {
 	case filtering, filteringNoWAN:
 		commands = append(commands, FirewallChangeKind, NATChangeKind, DMZChangeKind, ServiceAccessChangeKind)
 		if mode == filtering {
-			commands = append(commands, QoSChangeKind, VPNChangeKind, PerformanceKind, CaptureKind, SNMPChangeKind, SNMPPollKind)
+			commands = append(commands, QoSChangeKind, VPNChangeKind, PerformanceKind, CaptureKind, SNMPChangeKind, SNMPPollKind, TR069ChangeKind)
 		}
 	case mobile, mobileFallback:
 		commands = append(commands, MobileChangeKind)
