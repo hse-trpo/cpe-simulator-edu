@@ -41,7 +41,7 @@ func (v SNMPIntent) Valid() bool {
 
 func validSNMPSettings(v SNMPSettings) bool {
 	return strings.TrimSpace(v.Label) == v.Label && len(v.Label) > 0 && len(v.Label) <= 64 &&
-		utf8.ValidString(v.Label) && strings.IndexFunc(v.Label, unicode.IsControl) < 0 && validSNMPInterval(v.IntervalSeconds)
+		utf8.ValidString(v.Label) && !strings.ContainsRune(v.Label, '\uFEFF') && strings.IndexFunc(v.Label, unicode.IsControl) < 0 && validSNMPInterval(v.IntervalSeconds)
 }
 
 func validSNMPInterval(seconds int) bool {

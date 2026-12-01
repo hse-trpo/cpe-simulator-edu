@@ -62,6 +62,12 @@ func TestSNMPProfileAndCollectorHaveSeparateEvidence(t *testing.T) {
 	if _, got := poll("disabled", 1, 30, "success"); got.Result.Code != "snmp_disabled" {
 		t.Fatalf("disabled agent allowed a read: %#v", got)
 	}
+	invalid := protocol.Request{Version: protocol.ConfigVersion, Kind: cpe.SNMPChangeKind, Scenario: "success",
+		DispatchID: "invalid-label", DeviceID: device,
+		Payload: json.RawMessage(`{"expectedRevision":1,"profileId":"monitoring-v3","settings":{"label":"\ufeffhidden","enabled":true,"intervalSeconds":5}}`)}
+	if _, status := store.Execute(invalid); status != InvalidRequest {
+		t.Fatalf("label with byte order mark was accepted: %v", status)
+	}
 	config, wrote := change("enable", 1, true, 5, "apply_no_response")
 	if wrote.Outcome != "succeeded" || wrote.Result.SNMP == nil || wrote.Result.SNMP.Revision != 2 || wrote.Result.SNMPPoll != nil {
 		t.Fatalf("enable was not an exact config receipt: %#v", wrote)
