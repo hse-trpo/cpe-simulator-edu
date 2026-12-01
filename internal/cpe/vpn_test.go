@@ -108,7 +108,7 @@ func TestVPNRejectsStoredHistoryOutsideTheReportedPhase(t *testing.T) {
 	if s.Valid() {
 		t.Fatal("persisted handshake with an arbitrary offset was accepted")
 	}
-	s.History[0].Status = VPNStatus{State: "connecting", Since: &activation}
+	s.History[0].VPNStatus = VPNStatus{State: "connecting", Since: &activation}
 	if s.Valid() {
 		t.Fatal("expired persisted connecting phase was accepted")
 	}
