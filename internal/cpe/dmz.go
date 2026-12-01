@@ -179,11 +179,12 @@ func validDMZNode(node DMZNodeConfig) bool {
 	}
 	private := netip.MustParsePrefix(natLANSubnet)
 	zone := netip.MustParsePrefix(dmzSubnet)
+	protectedWAN := netip.MustParseAddr(natWANAddress)
 	prefixes := make([]netip.Prefix, 0, len(node.Sources))
 	for i, source := range node.Sources {
 		prefix, err := netip.ParsePrefix(source)
 		if err != nil || !prefix.Addr().Is4() || prefix.String() != source || prefix.Masked() != prefix ||
-			prefix.Bits() == 0 || prefix.Overlaps(private) || prefix.Overlaps(zone) ||
+			prefix.Bits() == 0 || prefix.Overlaps(private) || prefix.Overlaps(zone) || prefix.Contains(protectedWAN) ||
 			i > 0 && source <= node.Sources[i-1] {
 			return false
 		}

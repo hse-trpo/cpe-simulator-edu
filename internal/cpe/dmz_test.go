@@ -29,6 +29,8 @@ func TestDMZAdmissionAndDurableNodeIdentity(t *testing.T) {
 		{"all IPv4", "invalid_dmz_change", func(n *DMZNodeConfig) { n.Sources = []string{"0.0.0.0/0"} }},
 		{"LAN", "invalid_dmz_change", func(n *DMZNodeConfig) { n.Sources = []string{"192.0.2.40/32"} }},
 		{"same zone range", "invalid_dmz_change", func(n *DMZNodeConfig) { n.Sources = []string{"203.0.113.128/25"} }},
+		{"protected WAN address", "invalid_dmz_change", func(n *DMZNodeConfig) { n.Sources = []string{"198.51.100.1/32"} }},
+		{"range contains protected WAN address", "invalid_dmz_change", func(n *DMZNodeConfig) { n.Sources = []string{"198.51.100.0/25"} }},
 		{"host bits", "invalid_dmz_change", func(n *DMZNodeConfig) { n.Sources = []string{"203.0.113.47/24"} }},
 		{"overlap", "invalid_dmz_change", func(n *DMZNodeConfig) { n.Sources = []string{"203.0.113.0/25", "203.0.113.47/32"} }},
 		{"duplicate source", "invalid_dmz_change", func(n *DMZNodeConfig) { n.Sources = []string{"203.0.113.47/32", "203.0.113.47/32"} }},
