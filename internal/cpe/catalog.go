@@ -86,7 +86,7 @@ func (c Catalog) CommandProfile(id string) (string, []string) {
 	case switching:
 		commands = append(commands, VLANChangeKind, BridgeChangeKind, BridgePortChangeKind)
 	case filtering, filteringNoWAN:
-		commands = append(commands, FirewallChangeKind, NATChangeKind, DMZChangeKind)
+		commands = append(commands, FirewallChangeKind, NATChangeKind, DMZChangeKind, ServiceAccessChangeKind)
 	case mobile, mobileFallback:
 		commands = append(commands, MobileChangeKind)
 	case wifiAP:

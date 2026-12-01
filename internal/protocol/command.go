@@ -26,21 +26,22 @@ type Request struct {
 
 // Result describes the simulator outcome and optional confirmed device state.
 type Result struct {
-	Code      string            `json:"code"`
-	State     *cpe.State        `json:"state,omitempty"`
-	Interface *InterfaceReceipt `json:"interface,omitempty"`
-	VLAN      *VLANReceipt      `json:"vlan,omitempty"`
-	Bridge    *BridgeReceipt    `json:"bridge,omitempty"`
-	WAN       *WANReceipt       `json:"wan,omitempty"`
-	LAN       *LANReceipt       `json:"lan,omitempty"`
-	DNS       *DNSReceipt       `json:"dns,omitempty"`
-	Route     *RouteReceipt     `json:"route,omitempty"`
-	BGP       *BGPReceipt       `json:"bgp,omitempty"`
-	WiFi      *WiFiReceipt      `json:"wifi,omitempty"`
-	Mobile    *MobileReceipt    `json:"mobile,omitempty"`
-	Firewall  *FirewallReceipt  `json:"firewall,omitempty"`
-	NAT       *NATReceipt       `json:"nat,omitempty"`
-	DMZ       *DMZReceipt       `json:"dmz,omitempty"`
+	Code          string                `json:"code"`
+	State         *cpe.State            `json:"state,omitempty"`
+	Interface     *InterfaceReceipt     `json:"interface,omitempty"`
+	VLAN          *VLANReceipt          `json:"vlan,omitempty"`
+	Bridge        *BridgeReceipt        `json:"bridge,omitempty"`
+	WAN           *WANReceipt           `json:"wan,omitempty"`
+	LAN           *LANReceipt           `json:"lan,omitempty"`
+	DNS           *DNSReceipt           `json:"dns,omitempty"`
+	Route         *RouteReceipt         `json:"route,omitempty"`
+	BGP           *BGPReceipt           `json:"bgp,omitempty"`
+	WiFi          *WiFiReceipt          `json:"wifi,omitempty"`
+	Mobile        *MobileReceipt        `json:"mobile,omitempty"`
+	Firewall      *FirewallReceipt      `json:"firewall,omitempty"`
+	NAT           *NATReceipt           `json:"nat,omitempty"`
+	DMZ           *DMZReceipt           `json:"dmz,omitempty"`
+	ServiceAccess *ServiceAccessReceipt `json:"serviceAccess,omitempty"`
 }
 
 // InterfaceReceipt records the applied intent against the observed revision.
@@ -61,6 +62,11 @@ type Reply struct {
 
 // Clone returns a reply that can be modified without changing stored state.
 func (r Reply) Clone() Reply {
+	if r.Result.ServiceAccess != nil {
+		result := *r.Result.ServiceAccess
+		result.Intent = result.Intent.Clone()
+		r.Result.ServiceAccess = &result
+	}
 	if r.Result.DMZ != nil {
 		result := *r.Result.DMZ
 		result.Intent = result.Intent.Clone()
