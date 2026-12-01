@@ -38,6 +38,7 @@ type Result struct {
 	BGP       *BGPReceipt       `json:"bgp,omitempty"`
 	WiFi      *WiFiReceipt      `json:"wifi,omitempty"`
 	Mobile    *MobileReceipt    `json:"mobile,omitempty"`
+	Firewall  *FirewallReceipt  `json:"firewall,omitempty"`
 }
 
 // InterfaceReceipt records the applied intent against the observed revision.
@@ -58,6 +59,11 @@ type Reply struct {
 
 // Clone returns a reply that can be modified without changing stored state.
 func (r Reply) Clone() Reply {
+	if r.Result.Firewall != nil {
+		result := *r.Result.Firewall
+		result.Intent = result.Intent.Clone()
+		r.Result.Firewall = &result
+	}
 	if r.Result.Mobile != nil {
 		result := *r.Result.Mobile
 		result.Intent = result.Intent.Clone()

@@ -34,6 +34,8 @@ func NewHandler(token string, store *journal.Store) http.Handler {
 	mux.HandleFunc("GET /wifi-clients/v1/{id}", readConfiguration(store, token, "nms-device-wifi-clients/1", store.WiFiClients))
 	mux.HandleFunc("GET /mobile/v1/{id}", readConfiguration(store, token, "nms-device-mobile/1", store.MobileConfig))
 	mux.HandleFunc("GET /mobile-status/v1/{id}", readConfiguration(store, token, "nms-device-mobile-status/1", store.MobileStatus))
+	mux.HandleFunc("GET /firewall/v1/{id}", readConfiguration(store, token, "nms-device-firewall/1", store.Firewall))
+	mux.HandleFunc("GET /firewall-counters/v1/{id}", readConfiguration(store, token, "nms-device-firewall-counters/1", store.FirewallCounters))
 	mux.HandleFunc("POST /commands/v1", commandHandler(token, store.Catalog()))
 	mux.HandleFunc("POST /commands/v2", manage(store, token, protocol.Version))
 	mux.HandleFunc("GET /commands/v2/results/{id}", lookup(store, token, protocol.Version))
