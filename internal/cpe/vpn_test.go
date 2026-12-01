@@ -92,3 +92,28 @@ func TestVPNHistoryRemainsBoundedAndUsesSafeInputs(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func TestVPNRejectsStoredHistoryOutsideTheReportedPhase(t *testing.T) {
+	activation := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	run := VPNRun{vpnSlots()[0].ID, 2, activation, VPNProfile{
+		"Site", "wireguard", vpnSlots()[0].Endpoints[0], "10.232.0.0/24", 1420, true,
+	}}
+	closed := activation.Add(4 * time.Second)
+	s := VPNState{3, closed, []VPNRun{}, []VPNClosure{closeVPNRun(run, closed, "deleted")}}
+	if !s.Valid() {
+		t.Fatal("valid established history was refused")
+	}
+	at := s.History[0].ConnectedAt.In(time.FixedZone("one hour east", 3600))
+	s.History[0].ConnectedAt = &at
+	if s.Valid() {
+		t.Fatal("persisted handshake with an arbitrary offset was accepted")
+	}
+	s.History[0].Status = VPNStatus{State: "connecting", Since: &activation}
+	if s.Valid() {
+		t.Fatal("expired persisted connecting phase was accepted")
+	}
+	s.History[0] = closeVPNRun(run, activation.Add(time.Second), "deleted")
+	if !s.Valid() {
+		t.Fatal("a run closed before establishment was refused")
+	}
+}

@@ -86,11 +86,14 @@ func (v VPNClosure) valid() bool {
 	}
 	switch v.State {
 	case "established":
-		return v.ConnectedAt != nil && v.ConnectedAt.Equal(v.ActivatedAt.Add(vpnConnectDelay)) && v.Since.Equal(*v.ConnectedAt) &&
+		return v.ConnectedAt != nil && vpnUTC(*v.ConnectedAt) && v.ConnectedAt.Equal(v.ActivatedAt.Add(vpnConnectDelay)) &&
+			v.Since.Equal(*v.ConnectedAt) &&
 			v.Bytes != nil && *v.Bytes == vpnTotals(int64(v.ClosedAt.Sub(*v.ConnectedAt)/time.Second))
 	case "peer_unavailable":
 		return v.Since.Equal(v.ActivatedAt.Add(vpnPeerTimeout)) && v.ConnectedAt == nil && v.Bytes == nil
-	case "connecting", "disabled":
+	case "connecting":
+		return v.Since.Equal(v.ActivatedAt) && v.ClosedAt.Before(v.ActivatedAt.Add(vpnPeerTimeout)) && v.ConnectedAt == nil && v.Bytes == nil
+	case "disabled":
 		return v.Since.Equal(v.ActivatedAt) && v.ConnectedAt == nil && v.Bytes == nil
 	}
 	return false
