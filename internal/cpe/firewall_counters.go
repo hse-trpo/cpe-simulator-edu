@@ -89,7 +89,7 @@ func firewallPackets() []modeledPacket {
 
 // FirewallCounters observes a bounded, reproducible event window without host network I/O.
 func (c Catalog) FirewallCounters(id string, state FirewallState, at time.Time) (FirewallCounters, bool) {
-	if c.variant(id) != filtering {
+	if !supportsFiltering(c.variant(id)) {
 		return FirewallCounters{}, false
 	}
 	view := FirewallCounters{Revision: max(1, state.Revision), ObservedAt: at, Rows: []FirewallCounter{}}

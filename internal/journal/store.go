@@ -34,6 +34,7 @@ type document struct {
 	WiFi         map[string]cpe.WiFiState     `json:"wifi,omitempty"`
 	Mobile       map[string]cpe.MobileState   `json:"mobile,omitempty"`
 	Firewall     map[string]cpe.FirewallState `json:"firewall,omitempty"`
+	NAT          map[string]cpe.NATState      `json:"nat,omitempty"`
 }
 
 // Store owns the actuator projection and its durable dispatch receipts.
@@ -60,6 +61,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	store.data.WiFi = make(map[string]cpe.WiFiState)
 	store.data.Mobile = make(map[string]cpe.MobileState)
 	store.data.Firewall = make(map[string]cpe.FirewallState)
+	store.data.NAT = make(map[string]cpe.NATState)
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		store.data.State = make(map[string]cpe.State)
@@ -79,7 +81,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	if store.data.Logs == nil {
 		store.data.Logs = make(map[string][]LogEntry)
 	}
-	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil || store.data.DNS == nil || store.data.Routes == nil || store.data.BGP == nil || store.data.WiFi == nil || store.data.Mobile == nil || store.data.Firewall == nil {
+	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil || store.data.DNS == nil || store.data.Routes == nil || store.data.BGP == nil || store.data.WiFi == nil || store.data.Mobile == nil || store.data.Firewall == nil || store.data.NAT == nil {
 		return nil, errors.New("invalid simulator network state")
 	}
 	for _, profile := range store.data.Mobile {
@@ -90,6 +92,11 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	for _, profile := range store.data.Firewall {
 		if !profile.Valid() {
 			return nil, errors.New("invalid simulator firewall configuration")
+		}
+	}
+	for _, profile := range store.data.NAT {
+		if !profile.Valid() {
+			return nil, errors.New("invalid simulator NAT configuration")
 		}
 	}
 	// A previous process may have exited after rename and before directory sync.
@@ -161,6 +168,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	var wifiChange cpe.WiFiIntent
 	var mobileChange cpe.MobileIntent
 	var firewallChange cpe.FirewallIntent
+	var natChange cpe.NATIntent
 	if configuration {
 		var valid bool
 		switch c.Kind {
@@ -182,6 +190,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			mobileChange, valid = protocol.DecodeMobileIntent(c.Payload)
 		case cpe.FirewallChangeKind:
 			firewallChange, valid = protocol.DecodeFirewallIntent(c.Payload)
+		case cpe.NATChangeKind:
+			natChange, valid = protocol.DecodeNATIntent(c.Payload)
 		default:
 			bridgeChange, valid = protocol.DecodeBridgeIntent(c.Kind, c.Payload)
 		}
@@ -228,6 +238,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	oldWiFi, hadWiFi := s.data.WiFi[c.DeviceID]
 	oldMobile, hadMobile := s.data.Mobile[c.DeviceID]
 	oldFirewall, hadFirewall := s.data.Firewall[c.DeviceID]
+	oldNAT, hadNAT := s.data.NAT[c.DeviceID]
 	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
 		Outcome: "refused"}
 	switch {
@@ -295,6 +306,14 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			reply.Result.Mobile = &protocol.MobileReceipt{Intent: mobileChange, Revision: next.Revision}
 			s.data.Mobile[c.DeviceID] = next
 		}
+	case configuration && c.Kind == cpe.NATChangeKind:
+		next, id, code := s.catalog.ApplyNAT(c.DeviceID, c.Scenario, natChange, oldNAT)
+		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
+		if code == "applied" {
+			reply.Outcome = "succeeded"
+			reply.Result.NAT = &protocol.NATReceipt{Intent: natChange, RuleID: id, Revision: next.Revision}
+			s.data.NAT[c.DeviceID] = next
+		}
 	case configuration && c.Kind == cpe.FirewallChangeKind:
 		next, id, code := s.catalog.ApplyFirewall(c.DeviceID, c.Scenario, firewallChange, oldFirewall, time.Now().UTC())
 		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
@@ -353,6 +372,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 				restoreEntry(s.data.Mobile, c.DeviceID, oldMobile, hadMobile)
 			case cpe.FirewallChangeKind:
 				restoreEntry(s.data.Firewall, c.DeviceID, oldFirewall, hadFirewall)
+			case cpe.NATChangeKind:
+				restoreEntry(s.data.NAT, c.DeviceID, oldNAT, hadNAT)
 			default:
 				restoreEntry(s.data.VLAN, c.DeviceID, oldVLAN, hadVLAN)
 			}

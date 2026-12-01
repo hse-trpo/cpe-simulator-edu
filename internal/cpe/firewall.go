@@ -78,7 +78,7 @@ func firewallPolicies() []FirewallPolicy {
 
 // Firewall reads the fixed policies and detached operator rules.
 func (c Catalog) Firewall(id string, state FirewallState, at time.Time) (FirewallSnapshot, bool) {
-	if c.variant(id) != filtering {
+	if !supportsFiltering(c.variant(id)) {
 		return FirewallSnapshot{}, false
 	}
 	return FirewallSnapshot{
@@ -106,7 +106,7 @@ func (s FirewallState) Valid() bool {
 
 // ApplyFirewall updates one rule while preserving both immutable management guards.
 func (c Catalog) ApplyFirewall(id, scenario string, intent FirewallIntent, old FirewallState, at time.Time) (FirewallState, int64, string) {
-	if c.variant(id) != filtering {
+	if !supportsFiltering(c.variant(id)) {
 		return old, 0, "device_unsupported"
 	}
 	if scenario == "refused" {
@@ -170,11 +170,11 @@ func validFirewallIntent(i FirewallIntent) bool {
 
 func validFirewallRule(rule FirewallRuleConfig) bool {
 	return firewallChainOrder(rule.Chain) >= 0 && rule.Priority > 0 && rule.Priority <= maxFirewallPriority &&
-		validConfigLabel(rule.Name, 64) && validFirewallPrefix(rule.Source) && validFirewallPrefix(rule.Destination) &&
+		validConfigLabel(rule.Name, 64) && validOptionalIPv4Prefix(rule.Source) && validOptionalIPv4Prefix(rule.Destination) &&
 		(rule.Action == "allow" || rule.Action == "drop" || rule.Action == "reject")
 }
 
-func validFirewallPrefix(value string) bool {
+func validOptionalIPv4Prefix(value string) bool {
 	if value == "" {
 		return true
 	}

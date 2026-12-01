@@ -25,6 +25,7 @@ const (
 	mobile         variant = "mobile"
 	mobileFallback variant = "mobile-fallback"
 	filtering      variant = "filtering"
+	filteringNoWAN variant = "filtering-no-wan"
 )
 
 var manifestID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
@@ -48,7 +49,7 @@ func ReadCatalog(r io.Reader) (Catalog, error) {
 		id, raw, found := strings.Cut(scanner.Text(), "\t")
 		mode := variant(raw)
 		if !found || !manifestID.MatchString(id) || catalog.variant(id) != "" ||
-			(mode != basic && mode != ethernet && mode != switching && mode != wired && mode != wifiAP && mode != mobile && mode != mobileFallback && mode != filtering) || len(catalog.devices) >= maxManifestDevices {
+			(mode != basic && mode != ethernet && mode != switching && mode != wired && mode != wifiAP && mode != mobile && mode != mobileFallback && !supportsFiltering(mode)) || len(catalog.devices) >= maxManifestDevices {
 			return Catalog{}, fmt.Errorf("invalid simulator profile manifest line %d", line)
 		}
 		catalog.devices[id] = mode
@@ -70,6 +71,8 @@ func (c Catalog) variant(id string) variant {
 	}
 }
 
+func supportsFiltering(mode variant) bool { return mode == filtering || mode == filteringNoWAN }
+
 // CommandProfile describes the operations available for a bound synthetic device.
 func (c Catalog) CommandProfile(id string) (string, []string) {
 	mode := c.variant(id)
@@ -82,8 +85,8 @@ func (c Catalog) CommandProfile(id string) (string, []string) {
 		commands = append(commands, InterfaceMTUKind)
 	case switching:
 		commands = append(commands, VLANChangeKind, BridgeChangeKind, BridgePortChangeKind)
-	case filtering:
-		commands = append(commands, FirewallChangeKind)
+	case filtering, filteringNoWAN:
+		commands = append(commands, FirewallChangeKind, NATChangeKind)
 	case mobile, mobileFallback:
 		commands = append(commands, MobileChangeKind)
 	case wifiAP:
