@@ -17,11 +17,13 @@ const maxManifestDevices = 128
 type variant string
 
 const (
-	basic     variant = "basic"
-	ethernet  variant = "ethernet"
-	switching variant = "switching"
-	wired     variant = "wired"
-	wifiAP    variant = "wifi-ap"
+	basic          variant = "basic"
+	ethernet       variant = "ethernet"
+	switching      variant = "switching"
+	wired          variant = "wired"
+	wifiAP         variant = "wifi-ap"
+	mobile         variant = "mobile"
+	mobileFallback variant = "mobile-fallback"
 )
 
 var manifestID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
@@ -45,7 +47,7 @@ func ReadCatalog(r io.Reader) (Catalog, error) {
 		id, raw, found := strings.Cut(scanner.Text(), "\t")
 		mode := variant(raw)
 		if !found || !manifestID.MatchString(id) || catalog.variant(id) != "" ||
-			(mode != basic && mode != ethernet && mode != switching && mode != wired && mode != wifiAP) || len(catalog.devices) >= maxManifestDevices {
+			(mode != basic && mode != ethernet && mode != switching && mode != wired && mode != wifiAP && mode != mobile && mode != mobileFallback) || len(catalog.devices) >= maxManifestDevices {
 			return Catalog{}, fmt.Errorf("invalid simulator profile manifest line %d", line)
 		}
 		catalog.devices[id] = mode
@@ -79,6 +81,8 @@ func (c Catalog) CommandProfile(id string) (string, []string) {
 		commands = append(commands, InterfaceMTUKind)
 	case switching:
 		commands = append(commands, VLANChangeKind, BridgeChangeKind, BridgePortChangeKind)
+	case mobile, mobileFallback:
+		commands = append(commands, MobileChangeKind)
 	case wifiAP:
 		commands = append(commands, WiFiChangeKind)
 	case wired:

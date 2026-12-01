@@ -32,6 +32,7 @@ type document struct {
 	Routes       map[string]cpe.RouteState   `json:"routes,omitempty"`
 	BGP          map[string]cpe.BGPState     `json:"bgp,omitempty"`
 	WiFi         map[string]cpe.WiFiState    `json:"wifi,omitempty"`
+	Mobile       map[string]cpe.MobileState  `json:"mobile,omitempty"`
 }
 
 // Store owns the actuator projection and its durable dispatch receipts.
@@ -56,6 +57,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	store.data.Routes = make(map[string]cpe.RouteState)
 	store.data.BGP = make(map[string]cpe.BGPState)
 	store.data.WiFi = make(map[string]cpe.WiFiState)
+	store.data.Mobile = make(map[string]cpe.MobileState)
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		store.data.State = make(map[string]cpe.State)
@@ -75,8 +77,13 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	if store.data.Logs == nil {
 		store.data.Logs = make(map[string][]LogEntry)
 	}
-	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil || store.data.DNS == nil || store.data.Routes == nil || store.data.BGP == nil || store.data.WiFi == nil {
+	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil || store.data.DNS == nil || store.data.Routes == nil || store.data.BGP == nil || store.data.WiFi == nil || store.data.Mobile == nil {
 		return nil, errors.New("invalid simulator network state")
+	}
+	for _, profile := range store.data.Mobile {
+		if !profile.Valid() {
+			return nil, errors.New("invalid simulator mobile configuration")
+		}
 	}
 	// A previous process may have exited after rename and before directory sync.
 	store.pendingDirectory = true
@@ -145,6 +152,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	var routeChange cpe.RouteIntent
 	var bgpChange cpe.BGPIntent
 	var wifiChange cpe.WiFiIntent
+	var mobileChange cpe.MobileIntent
 	if configuration {
 		var valid bool
 		switch c.Kind {
@@ -162,6 +170,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			bgpChange, valid = protocol.DecodeBGPIntent(c.Payload)
 		case cpe.WiFiChangeKind:
 			wifiChange, valid = protocol.DecodeWiFiIntent(c.Payload)
+		case cpe.MobileChangeKind:
+			mobileChange, valid = protocol.DecodeMobileIntent(c.Payload)
 		default:
 			bridgeChange, valid = protocol.DecodeBridgeIntent(c.Kind, c.Payload)
 		}
@@ -206,6 +216,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	oldRoute, hadRoute := s.data.Routes[c.DeviceID]
 	oldBGP, hadBGP := s.data.BGP[c.DeviceID]
 	oldWiFi, hadWiFi := s.data.WiFi[c.DeviceID]
+	oldMobile, hadMobile := s.data.Mobile[c.DeviceID]
 	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
 		Outcome: "refused"}
 	switch {
@@ -265,6 +276,14 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			reply.Result.WiFi = &protocol.WiFiReceipt{Intent: wifiChange, Revision: next.Revision}
 			s.data.WiFi[c.DeviceID] = next
 		}
+	case configuration && c.Kind == cpe.MobileChangeKind:
+		next, code := s.catalog.ApplyMobile(c.DeviceID, c.Scenario, mobileChange, oldMobile, time.Now().UTC())
+		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
+		if code == "applied" {
+			reply.Outcome = "succeeded"
+			reply.Result.Mobile = &protocol.MobileReceipt{Intent: mobileChange, Revision: next.Revision}
+			s.data.Mobile[c.DeviceID] = next
+		}
 	case configuration:
 		next, code := s.catalog.ApplyBridge(c.DeviceID, c.Kind, c.Scenario, bridgeChange, oldVLAN)
 		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
@@ -311,6 +330,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 				restoreEntry(s.data.BGP, c.DeviceID, oldBGP, hadBGP)
 			case cpe.WiFiChangeKind:
 				restoreEntry(s.data.WiFi, c.DeviceID, oldWiFi, hadWiFi)
+			case cpe.MobileChangeKind:
+				restoreEntry(s.data.Mobile, c.DeviceID, oldMobile, hadMobile)
 			default:
 				restoreEntry(s.data.VLAN, c.DeviceID, oldVLAN, hadVLAN)
 			}

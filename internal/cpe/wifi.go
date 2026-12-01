@@ -2,10 +2,7 @@ package cpe
 
 import (
 	"slices"
-	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 )
 
 // WiFiChangeKind changes configured radio or AP settings on the wireless fixture.
@@ -177,13 +174,8 @@ func validWiFiIntent(i WiFiIntent) bool {
 			return false
 		}
 		ap := *i.AP
-		return (ap.ID == wifiMain || ap.ID == wifiGuest) && validSSID(ap.SSID) && slices.Contains(wifiModes(ap.ID), ap.Security)
+		return (ap.ID == wifiMain || ap.ID == wifiGuest) && validConfigLabel(ap.SSID, 32) && slices.Contains(wifiModes(ap.ID), ap.Security)
 	default:
 		return false
 	}
-}
-
-func validSSID(value string) bool {
-	return len(value) > 0 && len(value) <= 32 && utf8.ValidString(value) && strings.TrimSpace(value) == value &&
-		strings.IndexFunc(value, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
 }
