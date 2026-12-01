@@ -36,6 +36,7 @@ type document struct {
 	Firewall      map[string]cpe.FirewallState      `json:"firewall,omitempty"`
 	NAT           map[string]cpe.NATState           `json:"nat,omitempty"`
 	DMZ           map[string]cpe.DMZState           `json:"dmz,omitempty"`
+	QoS           map[string]cpe.QoSState           `json:"qos,omitempty"`
 	ServiceAccess map[string]cpe.ServiceAccessState `json:"serviceAccess,omitempty"`
 }
 
@@ -65,6 +66,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	store.data.Firewall = make(map[string]cpe.FirewallState)
 	store.data.NAT = make(map[string]cpe.NATState)
 	store.data.DMZ = make(map[string]cpe.DMZState)
+	store.data.QoS = make(map[string]cpe.QoSState)
 	store.data.ServiceAccess = make(map[string]cpe.ServiceAccessState)
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -85,7 +87,7 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	if store.data.Logs == nil {
 		store.data.Logs = make(map[string][]LogEntry)
 	}
-	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil || store.data.DNS == nil || store.data.Routes == nil || store.data.BGP == nil || store.data.WiFi == nil || store.data.Mobile == nil || store.data.Firewall == nil || store.data.NAT == nil || store.data.DMZ == nil || store.data.ServiceAccess == nil {
+	if store.data.InterfaceMTU == nil || store.data.VLAN == nil || store.data.WAN == nil || store.data.LAN == nil || store.data.DNS == nil || store.data.Routes == nil || store.data.BGP == nil || store.data.WiFi == nil || store.data.Mobile == nil || store.data.Firewall == nil || store.data.NAT == nil || store.data.DMZ == nil || store.data.ServiceAccess == nil || store.data.QoS == nil {
 		return nil, errors.New("invalid simulator network state")
 	}
 	for _, profile := range store.data.Mobile {
@@ -106,6 +108,11 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	for _, profile := range store.data.DMZ {
 		if !profile.Valid() {
 			return nil, errors.New("invalid simulator DMZ configuration")
+		}
+	}
+	for _, profile := range store.data.QoS {
+		if !profile.Valid() {
+			return nil, errors.New("invalid simulator QoS configuration")
 		}
 	}
 	for _, profile := range store.data.ServiceAccess {
@@ -184,6 +191,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	var firewallChange cpe.FirewallIntent
 	var natChange cpe.NATIntent
 	var dmzChange cpe.DMZIntent
+	var qosChange cpe.QoSIntent
 	var serviceChange cpe.ServiceAccessIntent
 	if configuration {
 		var valid bool
@@ -210,6 +218,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			natChange, valid = protocol.DecodeNATIntent(c.Payload)
 		case cpe.DMZChangeKind:
 			dmzChange, valid = protocol.DecodeDMZIntent(c.Payload)
+		case cpe.QoSChangeKind:
+			qosChange, valid = protocol.DecodeQoSIntent(c.Payload)
 		case cpe.ServiceAccessChangeKind:
 			serviceChange, valid = protocol.DecodeServiceAccessIntent(c.Payload)
 		default:
@@ -260,6 +270,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	oldFirewall, hadFirewall := s.data.Firewall[c.DeviceID]
 	oldNAT, hadNAT := s.data.NAT[c.DeviceID]
 	oldDMZ, hadDMZ := s.data.DMZ[c.DeviceID]
+	oldQoS, hadQoS := s.data.QoS[c.DeviceID]
 	oldService, hadService := s.data.ServiceAccess[c.DeviceID]
 	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
 		Outcome: "refused"}
@@ -327,6 +338,14 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			reply.Outcome = "succeeded"
 			reply.Result.Mobile = &protocol.MobileReceipt{Intent: mobileChange, Revision: next.Revision}
 			s.data.Mobile[c.DeviceID] = next
+		}
+	case configuration && c.Kind == cpe.QoSChangeKind:
+		next, id, code := s.catalog.ApplyQoS(c.DeviceID, c.Scenario, qosChange, oldQoS, time.Now())
+		reply.Version, reply.Kind, reply.Result.Code = protocol.ConfigVersion, c.Kind, code
+		if code == "applied" {
+			reply.Outcome = "succeeded"
+			reply.Result.QoS = &protocol.QoSReceipt{Intent: qosChange, ClassID: id, Revision: next.Revision}
+			s.data.QoS[c.DeviceID] = next
 		}
 	case configuration && c.Kind == cpe.ServiceAccessChangeKind:
 		next, code := s.catalog.ApplyServiceAccess(c.DeviceID, c.Scenario, serviceChange, oldService)
@@ -414,6 +433,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 				restoreEntry(s.data.NAT, c.DeviceID, oldNAT, hadNAT)
 			case cpe.DMZChangeKind:
 				restoreEntry(s.data.DMZ, c.DeviceID, oldDMZ, hadDMZ)
+			case cpe.QoSChangeKind:
+				restoreEntry(s.data.QoS, c.DeviceID, oldQoS, hadQoS)
 			case cpe.ServiceAccessChangeKind:
 				restoreEntry(s.data.ServiceAccess, c.DeviceID, oldService, hadService)
 			default:

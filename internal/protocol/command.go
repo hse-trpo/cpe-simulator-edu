@@ -41,6 +41,7 @@ type Result struct {
 	Firewall      *FirewallReceipt      `json:"firewall,omitempty"`
 	NAT           *NATReceipt           `json:"nat,omitempty"`
 	DMZ           *DMZReceipt           `json:"dmz,omitempty"`
+	QoS           *QoSReceipt           `json:"qos,omitempty"`
 	ServiceAccess *ServiceAccessReceipt `json:"serviceAccess,omitempty"`
 }
 
@@ -62,6 +63,11 @@ type Reply struct {
 
 // Clone returns a reply that can be modified without changing stored state.
 func (r Reply) Clone() Reply {
+	if r.Result.QoS != nil {
+		result := *r.Result.QoS
+		result.Intent = result.Intent.Clone()
+		r.Result.QoS = &result
+	}
 	if r.Result.ServiceAccess != nil {
 		result := *r.Result.ServiceAccess
 		result.Intent = result.Intent.Clone()
