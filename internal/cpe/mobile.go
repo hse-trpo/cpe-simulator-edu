@@ -127,7 +127,12 @@ func (c Catalog) ApplyMobile(id, scenario string, intent MobileIntent, old Mobil
 		if next.PreferredSlot == value {
 			return old, "mobile_unchanged"
 		}
+		selection := selectMobileSlot(next, c.variant(id) == mobileFallback, at)
 		next.PreferredSlot, next.SelectedAt = value, at
+		// Editing preference does not retune the modem if its selected SIM stays in use.
+		if selection.slot != nil && (selection.slot.Slot == value || !next.Slots[value-1].Enabled) {
+			next.SelectedAt = selection.anchor
+		}
 	case "save_slot":
 		slot := *intent.Slot
 		target := &next.Slots[slot.Slot-1]
@@ -135,10 +140,15 @@ func (c Catalog) ApplyMobile(id, scenario string, intent MobileIntent, old Mobil
 			return old, "mobile_unchanged"
 		}
 		if target.Enabled != slot.Enabled {
-			target.EnabledAt = at
 			if slot.Slot == next.PreferredSlot {
+				selection := selectMobileSlot(next, c.variant(id) == mobileFallback, at)
 				next.SelectedAt = at
+				// Turning off the failed preferred slot leaves an active reserve attached.
+				if !slot.Enabled && selection.slot != nil && selection.slot.Slot != slot.Slot {
+					next.SelectedAt = selection.anchor
+				}
 			}
+			target.EnabledAt = at
 		}
 		if target.APN != slot.APN || target.AllowRoaming != slot.AllowRoaming || target.Enabled != slot.Enabled {
 			target.SessionAt = at

@@ -58,28 +58,41 @@ func (c Catalog) MobileStatus(id string, state MobileState, at time.Time) (Mobil
 		SelectionReason: "no_enabled_slot", Registration: MobileRegistration{State: "disabled", Network: "none"},
 		Uplink: MobileUplink{State: "unavailable"}, Samples: []MobileSignal{},
 	}
-	selected, anchor := view.selectSlot(state, c.variant(id) == mobileFallback, at)
-	if selected == nil || view.Registration.State == "denied" {
+	selection := selectMobileSlot(state, c.variant(id) == mobileFallback, at)
+	view.SelectionReason = selection.reason
+	if selection.slot == nil {
 		return view, true
 	}
-	registerAt := anchor.Add(mobileRegistrationDelay)
+	view.SelectedSlot = &selection.slot.Slot
+	if selection.denied {
+		view.Registration.State = "denied"
+		return view, true
+	}
+	registerAt := selection.anchor.Add(mobileRegistrationDelay)
 	if at.Before(registerAt) {
 		view.Registration.State = "searching"
 		view.recheck(registerAt)
 		return view, true
 	}
-	view.observeRegistered(*selected, registerAt, at)
+	view.observeRegistered(*selection.slot, registerAt, at)
 	return view, true
 }
 
-func (v *MobileStatus) selectSlot(state MobileState, homeDenied bool, at time.Time) (*mobileSlotState, time.Time) {
+type mobileSelection struct {
+	slot   *mobileSlotState
+	anchor time.Time
+	reason string
+	denied bool
+}
+
+func selectMobileSlot(state MobileState, homeDenied bool, at time.Time) mobileSelection {
 	preferred := &state.Slots[state.PreferredSlot-1]
 	backup := &state.Slots[2-state.PreferredSlot]
 	selected := preferred
 	reason := "preferred"
 	if !preferred.Enabled {
 		if !backup.Enabled {
-			return nil, time.Time{}
+			return mobileSelection{reason: "no_enabled_slot"}
 		}
 		selected, reason = backup, "preferred_disabled"
 	}
@@ -88,14 +101,12 @@ func (v *MobileStatus) selectSlot(state MobileState, homeDenied bool, at time.Ti
 		denialAt := anchor.Add(mobileRegistrationDelay)
 		if !at.Before(denialAt) {
 			if selected == preferred && backup.Enabled {
-				selected, reason, anchor = backup, "registration_denied", later(denialAt, backup.EnabledAt)
-			} else {
-				v.Registration.State = "denied"
+				return mobileSelection{slot: backup, reason: "registration_denied", anchor: later(denialAt, backup.EnabledAt)}
 			}
+			return mobileSelection{slot: selected, reason: reason, anchor: anchor, denied: true}
 		}
 	}
-	v.SelectedSlot, v.SelectionReason = &selected.Slot, reason
-	return selected, anchor
+	return mobileSelection{slot: selected, reason: reason, anchor: anchor}
 }
 
 func (v *MobileStatus) observeRegistered(slot mobileSlotState, registeredAt, at time.Time) {

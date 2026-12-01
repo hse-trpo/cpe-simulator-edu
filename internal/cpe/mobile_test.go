@@ -101,3 +101,32 @@ func TestLTERejectsUnsupportedModeAndUnboundedAPN(t *testing.T) {
 		}
 	}
 }
+
+func TestLTEPreservesTheCurrentAttachmentWhenTheSelectedSlotStaysTheSame(t *testing.T) {
+	at := time.Unix(900, 0).UTC()
+	catalog := Catalog{devices: map[string]variant{configuredID: mobileFallback}}
+	initial := (MobileState{}).withDefaults()
+	first, second := initial.Slots[0].MobileSlot, initial.Slots[1].MobileSlot
+	first.Enabled, second.Enabled, second.AllowRoaming = true, true, true
+	state, _ := catalog.ApplyMobile(configuredID, "success", MobileIntent{1, "save_slot", &first, nil}, MobileState{}, at)
+	state, _ = catalog.ApplyMobile(configuredID, "success", MobileIntent{2, "save_slot", &second, nil}, state, at)
+	observedAt := at.Add(15 * time.Second)
+	before, _ := catalog.MobileStatus(configuredID, state, observedAt)
+	if before.Uplink.State != "ready" || len(before.Samples) < 2 {
+		t.Fatalf("the reserve must be attached and have history: %+v", before)
+	}
+	secondSlot := 2
+	first.Enabled = false
+	for _, intent := range []MobileIntent{
+		{3, "prefer_slot", nil, &secondSlot},
+		{3, "save_slot", &first, nil},
+	} {
+		next, code := catalog.ApplyMobile(configuredID, "success", intent, state, observedAt)
+		after, ok := catalog.MobileStatus(configuredID, next, observedAt)
+		if code != "applied" || !ok || after.Revision != 4 || after.SelectedSlot == nil || *after.SelectedSlot != 2 ||
+			after.Uplink.State != "ready" || !after.Registration.Since.Equal(*before.Registration.Since) ||
+			len(after.Samples) != len(before.Samples) || !after.Samples[0].At.Equal(before.Samples[0].At) {
+			t.Fatalf("reconfiguration detached an unchanged slot: %+v %s", after, code)
+		}
+	}
+}
