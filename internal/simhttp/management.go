@@ -47,6 +47,8 @@ func manage(s *journal.Store, token, version string) http.HandlerFunc {
 				code = http.StatusConflict
 			case journal.InvalidRequest:
 				code = http.StatusBadRequest
+			case journal.Expired:
+				code = http.StatusGone
 			}
 			http.Error(w, http.StatusText(code), code)
 			return
@@ -69,7 +71,7 @@ func decodeManagement(body io.Reader, version string) (protocol.Request, bool) {
 
 func validManagementKind(version, kind string) bool {
 	if version == protocol.DiagnosticVersion {
-		return kind == cpe.TracerouteKind || kind == cpe.PerformanceKind
+		return kind == cpe.TracerouteKind || kind == cpe.PerformanceKind || kind == cpe.CaptureKind
 	}
 	if version == protocol.ConfigVersion {
 		switch kind {
@@ -104,6 +106,10 @@ func lookup(s *journal.Store, token, version string) http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		if status == journal.Expired {
+			http.Error(w, "Header receipt expired", http.StatusGone)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(reply)
 	}

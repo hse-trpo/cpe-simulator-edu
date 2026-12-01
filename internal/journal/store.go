@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -21,24 +22,25 @@ type recordedDispatch struct {
 }
 
 type document struct {
-	Logs          map[string][]LogEntry             `json:"logs,omitempty"`
-	State         map[string]cpe.State              `json:"state"`
-	Journal       map[string]recordedDispatch       `json:"journal"`
-	InterfaceMTU  map[string]cpe.InterfaceMTU       `json:"interfaceMtu,omitempty"`
-	VLAN          map[string]cpe.VLANState          `json:"vlan,omitempty"`
-	WAN           map[string]cpe.WANState           `json:"wan,omitempty"`
-	LAN           map[string]cpe.LANState           `json:"lan,omitempty"`
-	DNS           map[string]cpe.DNSState           `json:"dns,omitempty"`
-	Routes        map[string]cpe.RouteState         `json:"routes,omitempty"`
-	BGP           map[string]cpe.BGPState           `json:"bgp,omitempty"`
-	WiFi          map[string]cpe.WiFiState          `json:"wifi,omitempty"`
-	Mobile        map[string]cpe.MobileState        `json:"mobile,omitempty"`
-	Firewall      map[string]cpe.FirewallState      `json:"firewall,omitempty"`
-	NAT           map[string]cpe.NATState           `json:"nat,omitempty"`
-	DMZ           map[string]cpe.DMZState           `json:"dmz,omitempty"`
-	VPN           map[string]cpe.VPNState           `json:"vpn,omitempty"`
-	QoS           map[string]cpe.QoSState           `json:"qos,omitempty"`
-	ServiceAccess map[string]cpe.ServiceAccessState `json:"serviceAccess,omitempty"`
+	CaptureArtifacts map[string]*cpe.CaptureReceipt    `json:"captureArtifacts,omitempty"`
+	Logs             map[string][]LogEntry             `json:"logs,omitempty"`
+	State            map[string]cpe.State              `json:"state"`
+	Journal          map[string]recordedDispatch       `json:"journal"`
+	InterfaceMTU     map[string]cpe.InterfaceMTU       `json:"interfaceMtu,omitempty"`
+	VLAN             map[string]cpe.VLANState          `json:"vlan,omitempty"`
+	WAN              map[string]cpe.WANState           `json:"wan,omitempty"`
+	LAN              map[string]cpe.LANState           `json:"lan,omitempty"`
+	DNS              map[string]cpe.DNSState           `json:"dns,omitempty"`
+	Routes           map[string]cpe.RouteState         `json:"routes,omitempty"`
+	BGP              map[string]cpe.BGPState           `json:"bgp,omitempty"`
+	WiFi             map[string]cpe.WiFiState          `json:"wifi,omitempty"`
+	Mobile           map[string]cpe.MobileState        `json:"mobile,omitempty"`
+	Firewall         map[string]cpe.FirewallState      `json:"firewall,omitempty"`
+	NAT              map[string]cpe.NATState           `json:"nat,omitempty"`
+	DMZ              map[string]cpe.DMZState           `json:"dmz,omitempty"`
+	VPN              map[string]cpe.VPNState           `json:"vpn,omitempty"`
+	QoS              map[string]cpe.QoSState           `json:"qos,omitempty"`
+	ServiceAccess    map[string]cpe.ServiceAccessState `json:"serviceAccess,omitempty"`
 }
 
 // Store owns the actuator projection and its durable dispatch receipts.
@@ -48,13 +50,15 @@ type Store struct {
 	path             string
 	pendingDirectory bool
 	syncDirectory    func(string) error
+	captureClock     func() time.Time
 	data             document
 }
 
 // Open loads the existing receipt format and confirms its directory before use.
 // An incomplete document fails closed, preserving its bytes for diagnosis.
 func Open(path string, catalog cpe.Catalog) (*Store, error) {
-	store := &Store{path: path, catalog: catalog, syncDirectory: syncCommandDirectory}
+	store := &Store{path: path, catalog: catalog, syncDirectory: syncCommandDirectory, captureClock: time.Now}
+	store.data.CaptureArtifacts = make(map[string]*cpe.CaptureReceipt)
 	store.data.InterfaceMTU = make(map[string]cpe.InterfaceMTU)
 	store.data.VLAN = make(map[string]cpe.VLANState)
 	store.data.WAN = make(map[string]cpe.WANState)
@@ -132,6 +136,15 @@ func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	if err = store.confirmDirectory(); err != nil {
 		return nil, fmt.Errorf("confirm simulator state: %w", err)
 	}
+	if store.data.CaptureArtifacts == nil {
+		store.data.CaptureArtifacts = make(map[string]*cpe.CaptureReceipt)
+	}
+	if err := store.validateCaptureStorage(); err != nil {
+		return nil, err
+	}
+	if err := store.PurgeExpiredCaptures(); err != nil {
+		return nil, fmt.Errorf("expire simulator captures: %w", err)
+	}
 	return store, nil
 }
 
@@ -189,6 +202,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	isDiagnostic := c.Version == protocol.DiagnosticVersion
 	var trace cpe.TraceIntent
 	var performance cpe.PerformanceIntent
+	var capture cpe.CaptureIntent
 	if isDiagnostic {
 		var valid bool
 		switch c.Kind {
@@ -196,6 +210,8 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			trace, valid = protocol.DecodeTraceIntent(c.Payload)
 		case cpe.PerformanceKind:
 			performance, valid = protocol.DecodePerformanceIntent(c.Payload)
+		case cpe.CaptureKind:
+			capture, valid = protocol.DecodeCaptureIntent(c.Payload)
 		}
 		if !valid {
 			return protocol.Reply{}, InvalidRequest
@@ -277,7 +293,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 		if existing.RequestHash != hash {
 			return protocol.Reply{}, Conflict
 		}
-		return existing.Reply.Clone(), Confirmed
+		return s.recordedReply(existing)
 	}
 	if c.Scenario == "no_response" {
 		return protocol.Reply{}, NoReply
@@ -300,6 +316,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 	oldService, hadService := s.data.ServiceAccess[c.DeviceID]
 	reply := protocol.Reply{Version: protocol.Version, DispatchID: c.DispatchID, DeviceID: c.DeviceID,
 		Outcome: "refused"}
+	var captureBefore map[string]*cpe.CaptureReceipt
 	switch {
 	case isDiagnostic && c.Kind == cpe.TracerouteKind:
 		receipt, code := s.catalog.Traceroute(c.DeviceID, c.Scenario, trace)
@@ -312,6 +329,20 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 		reply.Version, reply.Kind, reply.Result.Code = protocol.DiagnosticVersion, c.Kind, code
 		if receipt != nil {
 			reply.Outcome, reply.Result.Performance = "succeeded", receipt
+		}
+	case isDiagnostic && c.Kind == cpe.CaptureKind:
+		now := s.captureClock().UTC()
+		captureBefore = maps.Clone(s.data.CaptureArtifacts)
+		s.pruneExpiredCaptures(now)
+		receipt, code := s.catalog.Capture(c.DeviceID, c.Scenario, capture, now)
+		reply.Version, reply.Kind, reply.Result.Code = protocol.DiagnosticVersion, c.Kind, code
+		if receipt != nil {
+			if len(s.data.CaptureArtifacts) >= sourceCaptureLimit {
+				reply.Result.Code = "capture_capacity"
+			} else {
+				s.data.CaptureArtifacts[c.DispatchID] = receipt
+				reply.Outcome = "succeeded"
+			}
 		}
 	case configuration && c.Kind == cpe.VLANChangeKind:
 		next, code := s.catalog.ApplyVLAN(c.DeviceID, c.Scenario, vlanChange, oldVLAN)
@@ -457,6 +488,9 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			return protocol.Reply{}, Unavailable
 		}
 		delete(s.data.Journal, c.DispatchID)
+		if captureBefore != nil {
+			s.data.CaptureArtifacts = captureBefore
+		}
 		if configuration && reply.Outcome == "succeeded" {
 			switch c.Kind {
 			case cpe.WANChangeKind:
@@ -506,7 +540,7 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 		}
 		return protocol.Reply{}, Unavailable
 	}
-	return reply.Clone(), Confirmed
+	return s.recordedReply(s.data.Journal[c.DispatchID])
 }
 
 func restoreEntry[T any](items map[string]T, id string, value T, existed bool) {
@@ -531,6 +565,8 @@ const (
 	Unavailable
 	// InvalidRequest is a malformed versioned intent with no accepted effect.
 	InvalidRequest
+	// Expired means only the original dispatch tombstone remains.
+	Expired
 )
 
 // Catalog returns the immutable capability binding shared by the wire routes and journal.
@@ -580,7 +616,7 @@ func (s *Store) Lookup(id string) (protocol.Reply, Status) {
 	if !ok {
 		return protocol.Reply{}, NoReply
 	}
-	return entry.Reply.Clone(), Confirmed
+	return s.recordedReply(entry)
 }
 
 // VLAN returns a detached configuration only after the journal is durable.

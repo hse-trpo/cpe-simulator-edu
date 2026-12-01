@@ -29,3 +29,13 @@ func DecodePerformanceIntent(raw json.RawMessage) (cpe.PerformanceIntent, bool) 
 	})
 	return intent, ok && intent.Valid()
 }
+
+// DecodeCaptureIntent accepts only the model's bounded typed header filters.
+func DecodeCaptureIntent(raw json.RawMessage) (cpe.CaptureIntent, bool) {
+	var intent cpe.CaptureIntent
+	ok := decodeStrictObject(bytes.NewReader(raw), map[string]any{
+		"interface": &intent.Interface, "direction": &intent.Direction, "protocol": &intent.Protocol,
+		"durationMs": &intent.DurationMs, "maxBytes": &intent.MaxBytes,
+	})
+	return intent, ok && intent.Valid()
+}

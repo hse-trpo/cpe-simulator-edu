@@ -68,20 +68,28 @@ func run(ctx context.Context, args []string) error {
 		WriteTimeout: 4 * time.Second, IdleTimeout: 15 * time.Second}
 	served := make(chan error, 1)
 	go func() { served <- server.ListenAndServe() }()
-	select {
-	case err := <-served:
-		return err
-	case <-ctx.Done():
-		drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if err := server.Shutdown(drain); err != nil {
-			_ = server.Close()
+	retention := time.NewTicker(15 * time.Second)
+	defer retention.Stop()
+	for {
+		select {
+		case <-retention.C:
+			if err := store.PurgeExpiredCaptures(); err != nil {
+				fmt.Fprintln(os.Stderr, "capture retention cleanup failed")
+			}
+		case err := <-served:
+			return err
+		case <-ctx.Done():
+			drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if err := server.Shutdown(drain); err != nil {
+				_ = server.Close()
+				return err
+			}
+			err := <-served
+			if errors.Is(err, http.ErrServerClosed) {
+				return nil
+			}
 			return err
 		}
-		err := <-served
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
 	}
 }

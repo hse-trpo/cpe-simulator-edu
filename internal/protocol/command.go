@@ -29,6 +29,7 @@ type Result struct {
 	Code          string                  `json:"code"`
 	Trace         *cpe.TraceReceipt       `json:"trace,omitempty"`
 	Performance   *cpe.PerformanceReceipt `json:"performance,omitempty"`
+	Capture       *cpe.CaptureReceipt     `json:"capture,omitempty"`
 	State         *cpe.State              `json:"state,omitempty"`
 	Interface     *InterfaceReceipt       `json:"interface,omitempty"`
 	VLAN          *VLANReceipt            `json:"vlan,omitempty"`
@@ -73,6 +74,10 @@ func (r Reply) Clone() Reply {
 	if r.Result.Performance != nil {
 		performance := r.Result.Performance.Clone()
 		r.Result.Performance = &performance
+	}
+	if r.Result.Capture != nil {
+		capture := r.Result.Capture.Clone()
+		r.Result.Capture = &capture
 	}
 	if r.Result.VPN != nil {
 		result := *r.Result.VPN
