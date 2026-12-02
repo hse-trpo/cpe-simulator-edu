@@ -28,6 +28,7 @@ type document struct {
 	Journal           map[string]recordedDispatch       `json:"journal"`
 	InterfaceMTU      map[string]cpe.InterfaceMTU       `json:"interfaceMtu,omitempty"`
 	InterfaceCounters interfaceCounterEpochs            `json:"interfaceCounters,omitzero"`
+	DeviceBoots       map[string]bootReceipt            `json:"deviceBoots,omitempty"`
 	VLAN              map[string]cpe.VLANState          `json:"vlan,omitempty"`
 	WAN               map[string]cpe.WANState           `json:"wan,omitempty"`
 	LAN               map[string]cpe.LANState           `json:"lan,omitempty"`
@@ -59,6 +60,8 @@ type Store struct {
 	tr069Clock               func() time.Time
 	interfaceCounterClock    func() time.Time
 	interfaceCounterObserved map[string]time.Time
+	resourceClock            func() time.Time
+	resourceObserved         map[string]time.Time
 	tr069Source              bool
 	data                     document
 }
@@ -67,7 +70,8 @@ type Store struct {
 // An incomplete document fails closed, preserving its bytes for diagnosis.
 func Open(path string, catalog cpe.Catalog) (*Store, error) {
 	store := &Store{path: path, catalog: catalog, syncDirectory: syncCommandDirectory, captureClock: time.Now, snmpClock: time.Now, tr069Clock: time.Now,
-		interfaceCounterClock: time.Now, interfaceCounterObserved: make(map[string]time.Time)}
+		interfaceCounterClock: time.Now, interfaceCounterObserved: make(map[string]time.Time),
+		resourceClock: time.Now, resourceObserved: make(map[string]time.Time)}
 	store.data.CaptureArtifacts = make(map[string]*cpe.CaptureReceipt)
 	store.data.InterfaceMTU = make(map[string]cpe.InterfaceMTU)
 	store.data.VLAN = make(map[string]cpe.VLANState)
@@ -542,8 +546,18 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			s.data.State[c.DeviceID] = next
 		}
 	}
-	resetCounters := c.Kind == "device.reboot" && reply.Outcome == "succeeded" &&
-		s.catalog.HasInterfaceCounters(c.DeviceID) && s.data.InterfaceCounters.Baseline.ID != ""
+	recordedBoot := c.Kind == "device.reboot" && reply.Outcome == "succeeded"
+	oldBoot, hadBoot := s.data.DeviceBoots[c.DeviceID]
+	if recordedBoot {
+		if s.data.DeviceBoots == nil {
+			s.data.DeviceBoots = make(map[string]bootReceipt)
+		}
+		s.data.DeviceBoots[c.DeviceID] = bootReceipt{
+			DispatchID: c.DispatchID, RebootCount: reply.Result.State.RebootCount,
+			BootedAt: s.resourceClock().UTC().Truncate(time.Microsecond),
+		}
+	}
+	resetCounters := recordedBoot && s.catalog.HasInterfaceCounters(c.DeviceID) && s.data.InterfaceCounters.Baseline.ID != ""
 	oldEpoch, hadEpoch := s.data.InterfaceCounters.Reboots[c.DeviceID]
 	if resetCounters {
 		if s.data.InterfaceCounters.Reboots == nil {
@@ -558,6 +572,9 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			return protocol.Reply{}, Unavailable
 		}
 		delete(s.data.Journal, c.DispatchID)
+		if recordedBoot {
+			restoreEntry(s.data.DeviceBoots, c.DeviceID, oldBoot, hadBoot)
+		}
 		if resetCounters {
 			restoreEntry(s.data.InterfaceCounters.Reboots, c.DeviceID, oldEpoch, hadEpoch)
 		}
