@@ -22,48 +22,52 @@ type recordedDispatch struct {
 }
 
 type document struct {
-	CaptureArtifacts map[string]*cpe.CaptureReceipt    `json:"captureArtifacts,omitempty"`
-	Logs             map[string][]LogEntry             `json:"logs,omitempty"`
-	State            map[string]cpe.State              `json:"state"`
-	Journal          map[string]recordedDispatch       `json:"journal"`
-	InterfaceMTU     map[string]cpe.InterfaceMTU       `json:"interfaceMtu,omitempty"`
-	VLAN             map[string]cpe.VLANState          `json:"vlan,omitempty"`
-	WAN              map[string]cpe.WANState           `json:"wan,omitempty"`
-	LAN              map[string]cpe.LANState           `json:"lan,omitempty"`
-	DNS              map[string]cpe.DNSState           `json:"dns,omitempty"`
-	Routes           map[string]cpe.RouteState         `json:"routes,omitempty"`
-	BGP              map[string]cpe.BGPState           `json:"bgp,omitempty"`
-	WiFi             map[string]cpe.WiFiState          `json:"wifi,omitempty"`
-	Mobile           map[string]cpe.MobileState        `json:"mobile,omitempty"`
-	Firewall         map[string]cpe.FirewallState      `json:"firewall,omitempty"`
-	NAT              map[string]cpe.NATState           `json:"nat,omitempty"`
-	DMZ              map[string]cpe.DMZState           `json:"dmz,omitempty"`
-	VPN              map[string]cpe.VPNState           `json:"vpn,omitempty"`
-	QoS              map[string]cpe.QoSState           `json:"qos,omitempty"`
-	ServiceAccess    map[string]cpe.ServiceAccessState `json:"serviceAccess,omitempty"`
-	TR069            map[string]cpe.TR069State         `json:"tr069,omitempty"`
-	SNMPAgents       map[string]cpe.SNMPAgent          `json:"snmpAgents,omitempty"`
-	SNMPPolls        map[string]cpe.SNMPPoll           `json:"snmpPolls,omitempty"`
+	CaptureArtifacts  map[string]*cpe.CaptureReceipt    `json:"captureArtifacts,omitempty"`
+	Logs              map[string][]LogEntry             `json:"logs,omitempty"`
+	State             map[string]cpe.State              `json:"state"`
+	Journal           map[string]recordedDispatch       `json:"journal"`
+	InterfaceMTU      map[string]cpe.InterfaceMTU       `json:"interfaceMtu,omitempty"`
+	InterfaceCounters interfaceCounterEpochs            `json:"interfaceCounters,omitzero"`
+	VLAN              map[string]cpe.VLANState          `json:"vlan,omitempty"`
+	WAN               map[string]cpe.WANState           `json:"wan,omitempty"`
+	LAN               map[string]cpe.LANState           `json:"lan,omitempty"`
+	DNS               map[string]cpe.DNSState           `json:"dns,omitempty"`
+	Routes            map[string]cpe.RouteState         `json:"routes,omitempty"`
+	BGP               map[string]cpe.BGPState           `json:"bgp,omitempty"`
+	WiFi              map[string]cpe.WiFiState          `json:"wifi,omitempty"`
+	Mobile            map[string]cpe.MobileState        `json:"mobile,omitempty"`
+	Firewall          map[string]cpe.FirewallState      `json:"firewall,omitempty"`
+	NAT               map[string]cpe.NATState           `json:"nat,omitempty"`
+	DMZ               map[string]cpe.DMZState           `json:"dmz,omitempty"`
+	VPN               map[string]cpe.VPNState           `json:"vpn,omitempty"`
+	QoS               map[string]cpe.QoSState           `json:"qos,omitempty"`
+	ServiceAccess     map[string]cpe.ServiceAccessState `json:"serviceAccess,omitempty"`
+	TR069             map[string]cpe.TR069State         `json:"tr069,omitempty"`
+	SNMPAgents        map[string]cpe.SNMPAgent          `json:"snmpAgents,omitempty"`
+	SNMPPolls         map[string]cpe.SNMPPoll           `json:"snmpPolls,omitempty"`
 }
 
 // Store owns the actuator projection and its durable dispatch receipts.
 type Store struct {
-	catalog          cpe.Catalog
-	mu               sync.Mutex
-	path             string
-	pendingDirectory bool
-	syncDirectory    func(string) error
-	captureClock     func() time.Time
-	snmpClock        func() time.Time
-	tr069Clock       func() time.Time
-	tr069Source      bool
-	data             document
+	catalog                  cpe.Catalog
+	mu                       sync.Mutex
+	path                     string
+	pendingDirectory         bool
+	syncDirectory            func(string) error
+	captureClock             func() time.Time
+	snmpClock                func() time.Time
+	tr069Clock               func() time.Time
+	interfaceCounterClock    func() time.Time
+	interfaceCounterObserved map[string]time.Time
+	tr069Source              bool
+	data                     document
 }
 
 // Open loads the existing receipt format and confirms its directory before use.
 // An incomplete document fails closed, preserving its bytes for diagnosis.
 func Open(path string, catalog cpe.Catalog) (*Store, error) {
-	store := &Store{path: path, catalog: catalog, syncDirectory: syncCommandDirectory, captureClock: time.Now, snmpClock: time.Now, tr069Clock: time.Now}
+	store := &Store{path: path, catalog: catalog, syncDirectory: syncCommandDirectory, captureClock: time.Now, snmpClock: time.Now, tr069Clock: time.Now,
+		interfaceCounterClock: time.Now, interfaceCounterObserved: make(map[string]time.Time)}
 	store.data.CaptureArtifacts = make(map[string]*cpe.CaptureReceipt)
 	store.data.InterfaceMTU = make(map[string]cpe.InterfaceMTU)
 	store.data.VLAN = make(map[string]cpe.VLANState)
@@ -538,6 +542,15 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			s.data.State[c.DeviceID] = next
 		}
 	}
+	resetCounters := c.Kind == "device.reboot" && reply.Outcome == "succeeded" &&
+		s.catalog.HasInterfaceCounters(c.DeviceID) && s.data.InterfaceCounters.Baseline.ID != ""
+	oldEpoch, hadEpoch := s.data.InterfaceCounters.Reboots[c.DeviceID]
+	if resetCounters {
+		if s.data.InterfaceCounters.Reboots == nil {
+			s.data.InterfaceCounters.Reboots = make(map[string]cpe.CounterEpoch)
+		}
+		s.data.InterfaceCounters.Reboots[c.DeviceID] = cpe.NewCounterEpoch(s.interfaceCounterClock(), cpe.CounterReboot)
+	}
 	s.data.Journal[c.DispatchID] = recordedDispatch{RequestHash: hash, Reply: reply}
 	oldLogs := s.recordLog(c.DeviceID, c.Kind, reply.Outcome)
 	if err := s.save(); err != nil {
@@ -545,6 +558,9 @@ func (s *Store) Execute(c protocol.Request) (protocol.Reply, Status) {
 			return protocol.Reply{}, Unavailable
 		}
 		delete(s.data.Journal, c.DispatchID)
+		if resetCounters {
+			restoreEntry(s.data.InterfaceCounters.Reboots, c.DeviceID, oldEpoch, hadEpoch)
+		}
 		if captureBefore != nil {
 			s.data.CaptureArtifacts = captureBefore
 		}

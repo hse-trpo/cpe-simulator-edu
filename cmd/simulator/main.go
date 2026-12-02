@@ -66,6 +66,9 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := store.EnableInterfaceCounters(); err != nil {
+		return err
+	}
 	if modelToken := os.Getenv("NMS_MODEL_ACS_TOKEN"); modelToken != "" {
 		if len(modelToken) != 64 {
 			return errors.New("invalid model ACS credential")
